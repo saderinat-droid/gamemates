@@ -21,7 +21,9 @@ const DATABASE_URL = process.env.DATABASE_URL || '';
 // users: { id: { id, token, account, game, name, created } } - השם של החשבון בכל משחק
 // groups: { id: { id, game, name, open, owner, members:[userId], created } }  open=true: חדר פתוח, false: קבוצה פרטית
 // messages: [ { id, from, to, text, time, kind } ] או הודעה בקבוצה: { id, from, group, text, time, kind }  kind: 'text' | 'call' | 'system'
-let db = { accounts: {}, sessions: {}, users: {}, groups: {}, messages: [] };
+// friends: { userId: [userId] } חברויות (שני הכיוונים)   requests: [ { from, to, time } ] בקשות חברות
+// blocks: { userId: [userId] } את מי המשתמש חסם
+let db = { accounts: {}, sessions: {}, users: {}, groups: {}, messages: [], friends: {}, requests: [], blocks: {} };
 let pool = null;
 
 async function loadData() {
@@ -119,6 +121,33 @@ function send(userId, event, data) {
 }
 
 // רשימת שחקנים עבור משתמש: כל המחוברים באותו משחק + מי שדיברו איתו בעבר
+// ---------- חברים וחסימות ----------
+const blockedBy = (a, b) => (db.blocks[a] || []).includes(b);   // a חסם את b
+const eitherBlocked = (a, b) => blockedBy(a, b) || blockedBy(b, a);
+const areFriends = (a, b) => (db.friends[a] || []).includes(b);
+function socialFor(uid) {
+  return {
+    friends: db.friends[uid] || [],
+    incoming: db.requests.filter(r => r.to === uid).map(r => r.from),
+    outgoing: db.requests.filter(r => r.from === uid).map(r => r.to),
+    blocked: db.blocks[uid] || [],
+  };
+}
+function unfriend(a, b) {
+  db.friends[a] = (db.friends[a] || []).filter(x => x !== b);
+  db.friends[b] = (db.friends[b] || []).filter(x => x !== a);
+}
+function dropRequests(a, b) {
+  db.requests = db.requests.filter(r => !((r.from === a && r.to === b) || (r.from === b && r.to === a)));
+}
+// כשמישהו נכנס לקבוצה (או נוסף אליה) ויש בה מישהו שהוא חסם: מודיעים לו ושואלים אם להישאר
+function warnBlocked(g, changed) {
+  for (const m of g.members) {
+    const names = g.members.filter(x => x !== m && blockedBy(m, x) && (changed.includes(m) || changed.includes(x))).map(x => db.users[x]?.name).filter(Boolean);
+    if (names.length) send(m, 'blockwarn', { group: g.id, groupName: g.name, names });
+  }
+}
+
 function playersFor(user) {
   const ids = new Set();
   for (const id of online.keys()) if (db.users[id]?.game === user.game) ids.add(id);
@@ -127,6 +156,9 @@ function playersFor(user) {
     if (m.from === user.id) ids.add(m.to);
     if (m.to === user.id) ids.add(m.from);
   }
+  // חברים, בקשות וחסומים מופיעים תמיד, גם כשהם לא מחוברים
+  const so = socialFor(user.id);
+  for (const id of [...so.friends, ...so.incoming, ...so.outgoing, ...so.blocked]) ids.add(id);
   ids.delete(user.id);
   return [...ids].map(id => db.users[id]).filter(Boolean).map(publicUser);
 }
@@ -309,6 +341,7 @@ const server = http.createServer(async (req, res) => {
       const myGroups = new Set(Object.values(db.groups).filter(g => isMember(g, u.id)).map(g => g.id));
       const history = db.messages.filter(m => m.group ? myGroups.has(m.group) : (m.from === u.id || m.to === u.id));
       res.write(`event: history\ndata: ${JSON.stringify(history)}\n\n`);
+      res.write(`event: social\ndata: ${JSON.stringify(socialFor(u.id))}\n\n`);
       broadcastPlayers(u.game);
       const ping = setInterval(() => res.write(': ping\n\n'), 25000);
       req.on('close', () => {
@@ -334,6 +367,8 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { ok: true });
       }
       if (!u || !db.users[to] || !t || to === u.id) return json(res, 400, { error: 'לא ניתן לשלוח' });
+      if (blockedBy(u.id, to)) return json(res, 403, { error: 'חסמת את השחקן הזה. בטל את החסימה כדי לשלוח לו הודעות.' });
+      if (blockedBy(to, u.id)) return json(res, 403, { error: 'לא ניתן לשלוח הודעה לשחקן הזה.' });
       addMessage(u.id, to, t);
       return json(res, 200, { ok: true });
     }
@@ -352,6 +387,8 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { ok: true, delivered });
       }
       if (!['offer', 'answer', 'ice', 'hangup', 'reject', 'busy'].includes(type)) return json(res, 400, { error: 'סוג לא מוכר' });
+      // חסימה: אי אפשר להתקשר (סיום שיחה עדיין עובר)
+      if (['offer', 'answer', 'ice'].includes(type) && eitherBlocked(u.id, to)) return json(res, 200, { ok: false, delivered: false, blocked: true });
       const delivered = send(to, 'signal', { from: u.id, fromName: u.name, type, data });
       return json(res, 200, { ok: true, delivered });
     }
@@ -369,12 +406,16 @@ const server = http.createServer(async (req, res) => {
         const name = String(body.name || '').trim().slice(0, 40);
         if (!name) return json(res, 400, { error: 'צריך לתת שם' });
         if (Object.values(db.groups).filter(g => g.owner === u.id).length >= 30) return json(res, 400, { error: 'יותר מדי קבוצות' });
-        const add = [...new Set(Array.isArray(body.members) ? body.members : [])].filter(sameGame).slice(0, 49);
+        const wanted = [...new Set(Array.isArray(body.members) ? body.members : [])].filter(sameGame).slice(0, 49);
+        // מי שחסם אותי לא נכנס לקבוצה שלי
+        const skipped = wanted.filter(id => blockedBy(id, u.id));
+        const add = wanted.filter(id => !blockedBy(id, u.id));
         const g = { id: crypto.randomUUID(), game: u.game, name, open: !!body.open, owner: u.id, members: [u.id, ...add], created: Date.now() };
         db.groups[g.id] = g;
         addGroupMessage(g, u.id, `${u.name} פתח את ${g.open ? 'החדר' : 'הקבוצה'}`, 'system');
         broadcastPlayers(u.game);
-        return json(res, 200, { group: g.id });
+        warnBlocked(g, g.members);
+        return json(res, 200, { group: g.id, skipped: skipped.map(id => db.users[id].name) });
       }
 
       const g = db.groups[body.group];
@@ -389,6 +430,7 @@ const server = http.createServer(async (req, res) => {
           addGroupMessage(g, u.id, `${u.name} הצטרף`, 'system');
           broadcastPlayers(u.game);
           send(u.id, 'history', db.messages.filter(m => m.group ? isMember(db.groups[m.group], u.id) : (m.from === u.id || m.to === u.id)));
+          warnBlocked(g, [u.id]);
         }
         return json(res, 200, { ok: true });
       }
@@ -397,14 +439,17 @@ const server = http.createServer(async (req, res) => {
 
       // הוספת אנשים (כל חבר יכול להוסיף)
       if (action === 'add') {
-        const add = [...new Set(Array.isArray(body.members) ? body.members : [])].filter(id => sameGame(id) && !isMember(g, id));
-        if (!add.length) return json(res, 400, { error: 'לא נבחרו אנשים' });
+        const wanted = [...new Set(Array.isArray(body.members) ? body.members : [])].filter(id => sameGame(id) && !isMember(g, id));
+        const skipped = wanted.filter(id => blockedBy(id, u.id));
+        const add = wanted.filter(id => !blockedBy(id, u.id));
+        if (!add.length) return json(res, 400, { error: skipped.length ? `לא ניתן להוסיף את ${skipped.map(id => db.users[id].name).join(', ')}` : 'לא נבחרו אנשים' });
         if (g.members.length + add.length > 50) return json(res, 400, { error: 'אפשר עד 50 אנשים בקבוצה' });
         g.members.push(...add);
         addGroupMessage(g, u.id, `${u.name} הוסיף את ${add.map(id => db.users[id].name).join(', ')}`, 'system');
         broadcastPlayers(u.game);
         for (const id of add) send(id, 'history', db.messages.filter(m => m.group ? isMember(db.groups[m.group], id) : (m.from === id || m.to === id)));
-        return json(res, 200, { ok: true });
+        warnBlocked(g, add);
+        return json(res, 200, { ok: true, skipped: skipped.map(id => db.users[id].name) });
       }
 
       // יציאה מהקבוצה. קבוצה שנשארה ריקה נמחקת עם ההודעות שלה
@@ -433,7 +478,7 @@ const server = http.createServer(async (req, res) => {
           const others = [...set];
           set.add(u.id);
           // מי שפותח שיחה קבוצתית: מצלצלים לחברי הקבוצה שמחוברים עכשיו (send מגיע רק למחוברים)
-          if (!others.length) for (const id of g.members) if (id !== u.id) send(id, 'gring', { group: g.id, groupName: g.name, fromName: u.name });
+          if (!others.length) for (const id of g.members) if (id !== u.id && !blockedBy(id, u.id)) send(id, 'gring', { group: g.id, groupName: g.name, fromName: u.name });
           broadcastPlayers(u.game);
           return json(res, 200, { peers: others });   // המצטרף מתקשר לכל מי שכבר בשיחה
         }
@@ -441,6 +486,53 @@ const server = http.createServer(async (req, res) => {
         broadcastPlayers(u.game);
         return json(res, 200, { ok: true });
       }
+      return json(res, 404, { error: 'לא נמצא' });
+    }
+
+    // ---------- חברים וחסימות ----------
+    if (req.method === 'POST' && url.pathname.startsWith('/api/social/')) {
+      const body = await readBody(req);
+      const u = auth(body.id, body.token);
+      if (!u) return json(res, 401, { error: 'צריך להתחבר מחדש' });
+      const action = url.pathname.slice('/api/social/'.length);
+      const o = db.users[body.other];
+      if (!o || o.id === u.id || o.game !== u.game) return json(res, 400, { error: 'השחקן לא נמצא' });
+      const done = () => {
+        save();
+        send(u.id, 'social', socialFor(u.id)); send(o.id, 'social', socialFor(o.id));
+        broadcastPlayers(u.game);
+        return json(res, 200, { ok: true });
+      };
+      if (action === 'request') {
+        if (blockedBy(u.id, o.id)) return json(res, 400, { error: 'חסמת את השחקן הזה. בטל קודם את החסימה.' });
+        if (blockedBy(o.id, u.id)) return json(res, 400, { error: 'לא ניתן לשלוח בקשת חברות לשחקן הזה.' });
+        if (areFriends(u.id, o.id)) return done();
+        // אם הוא כבר שלח לי בקשה, זה אישור
+        if (db.requests.some(r => r.from === o.id && r.to === u.id)) {
+          dropRequests(u.id, o.id);
+          (db.friends[u.id] ||= []).push(o.id); (db.friends[o.id] ||= []).push(u.id);
+          return done();
+        }
+        if (db.requests.filter(r => r.from === u.id).length >= 100) return json(res, 400, { error: 'יותר מדי בקשות פתוחות' });
+        if (!db.requests.some(r => r.from === u.id && r.to === o.id)) db.requests.push({ from: u.id, to: o.id, time: Date.now() });
+        send(o.id, 'friendreq', { from: u.id, name: u.name });
+        return done();
+      }
+      if (action === 'accept') {
+        if (!db.requests.some(r => r.from === o.id && r.to === u.id)) return json(res, 400, { error: 'אין בקשה כזו' });
+        dropRequests(u.id, o.id);
+        if (!areFriends(u.id, o.id)) { (db.friends[u.id] ||= []).push(o.id); (db.friends[o.id] ||= []).push(u.id); }
+        return done();
+      }
+      if (action === 'decline') { db.requests = db.requests.filter(r => !(r.from === o.id && r.to === u.id)); return done(); }
+      if (action === 'cancel') { db.requests = db.requests.filter(r => !(r.from === u.id && r.to === o.id)); return done(); }
+      if (action === 'unfriend') { unfriend(u.id, o.id); return done(); }
+      if (action === 'block') {
+        if (!blockedBy(u.id, o.id)) (db.blocks[u.id] ||= []).push(o.id);
+        unfriend(u.id, o.id); dropRequests(u.id, o.id);
+        return done();
+      }
+      if (action === 'unblock') { db.blocks[u.id] = (db.blocks[u.id] || []).filter(x => x !== o.id); return done(); }
       return json(res, 404, { error: 'לא נמצא' });
     }
 

@@ -156,7 +156,7 @@ async function join(game = state.game, name = $('name-input').value.trim()) {
     const prof = state.account.profiles.find(p => p.game.toLowerCase() === game.toLowerCase());
     if (prof) prof.name = data.name; else state.account.profiles.push({ game, name: data.name });
     store.set('lastGame', { game, name: data.name });
-    Object.assign(state, { game, me: data.id, token: data.token, myName: data.name, chats: {}, unread: {}, current: null, players: [], groups: [] });
+    Object.assign(state, { game, me: data.id, token: data.token, myName: data.name, chats: {}, unread: {}, current: null, players: [], groups: [], social: null });
     connect();
     $('lobby-game').textContent = game;
     $('my-name').textContent = data.name;
@@ -202,6 +202,8 @@ function connect() {
   es.addEventListener('signal', e => onSignal(JSON.parse(e.data)));
   es.addEventListener('groups', e => { state.groups = JSON.parse(e.data); renderGroups(); syncGroupVoice(); updateHeader(); });
   es.addEventListener('gring', e => showGroupRing(JSON.parse(e.data)));
+  es.addEventListener('social', e => { state.social = JSON.parse(e.data); renderPlayers(); renderGroups(); updateHeader(); });
+  es.addEventListener('blockwarn', e => showBlockWarn(JSON.parse(e.data)));
   es.addEventListener('left', e => {
     const gid = JSON.parse(e.data).group;
     delete state.chats['g:' + gid];
@@ -224,35 +226,60 @@ function addToChat(m, fromHistory) {
 
 function lastMsg(id) { const c = state.chats[id]; return c && c[c.length - 1]; }
 
+const social = () => state.social || { friends: [], incoming: [], outgoing: [], blocked: [] };
+
+function playerLi(p, opts = {}) {
+  const li = document.createElement('li');
+  if (p.id === state.current) li.classList.add('selected');
+  const n = document.createElement('span');
+  n.innerHTML = `<span class="dot ${p.online ? '' : 'off'}"></span>`;
+  n.append(p.name);
+  if (opts.star) { const st = document.createElement('span'); st.className = 'star'; st.textContent = '★'; n.append(st); }
+  const lm = lastMsg(p.id);
+  if (lm && !opts.noPreview) {
+    const pr = document.createElement('span');
+    pr.className = 'preview';
+    pr.textContent = (lm.from === state.me ? 'אתה: ' : '') + lm.text;
+    n.append(pr);
+  }
+  li.append(n);
+  if (opts.request) {
+    // בקשת חברות: אישור או דחייה ישר מהרשימה
+    const b = document.createElement('span');
+    b.className = 'req-btns';
+    b.innerHTML = '<button class="ok">✓ אשר</button><button class="no">✕ דחה</button>';
+    b.querySelector('.ok').onclick = e => { e.stopPropagation(); socialAct('accept', p.id); };
+    b.querySelector('.no').onclick = e => { e.stopPropagation(); socialAct('decline', p.id); };
+    li.append(b);
+  } else if (state.unread[p.id]) {
+    const b = document.createElement('span');
+    b.className = 'badge'; b.textContent = state.unread[p.id];
+    li.append(b);
+  }
+  li.onclick = () => openChat(p.id);
+  return li;
+}
+
 function renderPlayers() {
-  const ul = $('players');
-  ul.innerHTML = '';
+  const so = social();
   // מחוברים קודם, ואחר כך לפי ההודעה האחרונה
-  const list = [...state.players].sort((a, b) =>
+  const sorted = [...state.players].sort((a, b) =>
     (b.online - a.online) || ((lastMsg(b.id)?.time || 0) - (lastMsg(a.id)?.time || 0)));
-  $('no-players').classList.toggle('hidden', list.length > 0);
-  list.forEach(p => {
-    const li = document.createElement('li');
-    if (p.id === state.current) li.classList.add('selected');
-    const n = document.createElement('span');
-    n.innerHTML = `<span class="dot ${p.online ? '' : 'off'}"></span>`;
-    n.append(p.name);
-    const lm = lastMsg(p.id);
-    if (lm) {
-      const pr = document.createElement('span');
-      pr.className = 'preview';
-      pr.textContent = (lm.from === state.me ? 'אתה: ' : '') + lm.text;
-      n.append(pr);
-    }
-    li.append(n);
-    if (state.unread[p.id]) {
-      const b = document.createElement('span');
-      b.className = 'badge'; b.textContent = state.unread[p.id];
-      li.append(b);
-    }
-    li.onclick = () => openChat(p.id);
-    ul.append(li);
-  });
+  const blocked = sorted.filter(p => so.blocked.includes(p.id));
+  const requests = sorted.filter(p => so.incoming.includes(p.id) && !so.blocked.includes(p.id));
+  const friends = sorted.filter(p => so.friends.includes(p.id) && !so.blocked.includes(p.id));
+  const others = sorted.filter(p => !so.blocked.includes(p.id) && !so.friends.includes(p.id) && !so.incoming.includes(p.id));
+  const fill = (id, list, opts) => { const ul = $(id); ul.innerHTML = ''; list.forEach(p => ul.append(playerLi(p, opts))); };
+  fill('requests', requests, { request: true, noPreview: true });
+  fill('friends', friends, { star: true });
+  fill('players', others);
+  fill('blocked', blocked, { noPreview: true });
+  $('req-sec').classList.toggle('hidden', !requests.length);
+  $('req-count').textContent = requests.length;
+  $('no-friends').classList.toggle('hidden', friends.length > 0);
+  $('no-players').classList.toggle('hidden', others.length > 0);
+  $('blocked-sec').classList.toggle('hidden', !blocked.length);
+  $('blocked-count').textContent = blocked.length;
   updateHeader();
 }
 
@@ -265,6 +292,16 @@ function updateHeader() {
   $('chat-status').className = 'status' + (on ? ' on' : '');
   $('btn-call').disabled = !on || !!call;
   $('msg-input').placeholder = on ? 'כתוב הודעה...' : 'כתוב הודעה – הוא יראה אותה כשיתחבר';
+  // חברים וחסימה
+  const so = social(), id = state.current, isBlocked = so.blocked.includes(id), fb = $('btn-friend');
+  fb.classList.toggle('hidden', isBlocked);
+  fb.classList.toggle('is-friend', so.friends.includes(id));
+  fb.textContent = so.friends.includes(id) ? '✓ חברים' : so.outgoing.includes(id) ? 'בקשה נשלחה · בטל' : so.incoming.includes(id) ? '✓ אשר חברות' : '+ הוסף לחברים';
+  $('btn-block').textContent = isBlocked ? 'בטל חסימה' : 'חסום';
+  $('btn-block').classList.toggle('is-blocked', isBlocked);
+  $('btn-call').classList.toggle('hidden', isBlocked);
+  $('blocked-bar').classList.toggle('hidden', !isBlocked);
+  $('msg-form').classList.toggle('hidden', isBlocked);
 }
 
 function openChat(id) {
@@ -320,7 +357,7 @@ $('msg-form').onsubmit = async e => {
   $('msg-input').value = '';
   const target = state.current.startsWith('g:') ? { group: state.current.slice(2) } : { to: state.current };
   try { await api('message', { ...target, text }); }
-  catch (err) { $('msg-input').value = text; }
+  catch (err) { $('msg-input').value = text; alertBox(err.message); }
 };
 
 $('btn-clear').onclick = () => {
@@ -404,6 +441,7 @@ $('btn-call').onclick = async () => {
     const offer = await call.pc.createOffer();
     await call.pc.setLocalDescription(offer);
     const r = await api('signal', { to: p.id, type: 'offer', data: offer });
+    if (r.blocked) return endCall('לא ניתן להתקשר לשחקן הזה');
     if (!r.delivered) return endCall('השחקן לא מחובר');
     showCall('מתקשר...', { ringing: true });
     call.ringTimer = setTimeout(() => { api('signal', { to: p.id, type: 'hangup' }).catch(() => {}); endCall('אין מענה', true); }, 30000);
@@ -530,6 +568,8 @@ function showChatMode(mode) {
   $('chat-box').classList.remove('hidden');
   $('dm-header').classList.toggle('hidden', mode !== 'dm');
   $('group-header').classList.toggle('hidden', mode !== 'group');
+  $('group-warn').classList.add('hidden');
+  $('blocked-bar').classList.add('hidden');
   if (mode === 'dm') { $('voice-bar').classList.add('hidden'); $('join-room').classList.add('hidden'); $('msg-form').classList.remove('hidden'); }
 }
 function closeChat() {
@@ -583,6 +623,9 @@ function updateGroupHeader() {
   const inVoice = gcall && gcall.gid === g.id;
   ['btn-gvoice', 'btn-gadd', 'btn-gleave'].forEach(id => $(id).classList.toggle('hidden', !g.member));
   $('btn-gvoice').classList.toggle('hidden', !g.member || inVoice);
+  const blockedHere = g.members.filter(m => social().blocked.includes(m.id)).map(m => m.name);
+  $('group-warn').classList.toggle('hidden', !g.member || !blockedHere.length);
+  $('group-warn-names').textContent = blockedHere.join(', ');
   $('btn-gvoice').textContent = g.voice.length ? `🎧 הצטרף לשיחה קולית (${g.voice.length})` : '🎧 התחל שיחה קולית';
   $('join-room').classList.toggle('hidden', g.member);
   $('msg-form').classList.toggle('hidden', !g.member);
@@ -598,7 +641,9 @@ function updateGroupHeader() {
 // ----- חלון יצירה / הוספה -----
 let gmodalMode = 'create';
 function peoplePicker(exclude = []) {
-  const list = state.players.filter(p => !exclude.includes(p.id)).sort((a, b) => b.online - a.online);
+  const so = social();
+  const list = state.players.filter(p => !exclude.includes(p.id) && !so.blocked.includes(p.id))
+    .sort((a, b) => (so.friends.includes(b.id) - so.friends.includes(a.id)) || (b.online - a.online));
   $('gm-people').innerHTML = list.length ? list.map(p =>
     `<label><input type="checkbox" value="${esc(p.id)}"> <span class="dot ${p.online ? '' : 'off'}"></span>${esc(p.name)}</label>`).join('') :
     '<p class="muted small">אין עדיין שחקנים להוסיף. כשמישהו ייכנס למשחק הזה הוא יופיע כאן.</p>';
@@ -635,13 +680,15 @@ $('gform').onsubmit = async e => {
       const open = document.querySelector('input[name=gtype]:checked').value === 'open';
       const r = await api('group/create', { name: $('gm-name').value, open, members });
       $('gmodal').classList.add('hidden');
+      if (r.skipped?.length) alertBox(`לא ניתן להוסיף את ${r.skipped.join(', ')}`);
       // הקבוצה תגיע עם עדכון 'groups' מהשרת
       const wait = setInterval(() => { if (state.groups.find(g => g.id === r.group)) { clearInterval(wait); openGroup(r.group); } }, 100);
       setTimeout(() => clearInterval(wait), 5000);
       document.querySelector('input[name=gtype][value=private]').checked = true;
     } else {
-      await api('group/add', { group: curGroup().id, members });
+      const r = await api('group/add', { group: curGroup().id, members });
       $('gmodal').classList.add('hidden');
+      if (r.skipped?.length) alertBox(`לא ניתן להוסיף את ${r.skipped.join(', ')}`);
     }
   } catch (err) { $('gm-error').textContent = err.message; }
 };
@@ -659,7 +706,7 @@ $('btn-gleave').onclick = () => {
 // חלון האישור משמש גם למחיקת שיחה וגם ליציאה מקבוצה
 let confirmAction = null;
 $('confirm-yes').addEventListener('click', e => {
-  if (confirmAction) { e.stopImmediatePropagation(); $('confirm').classList.add('hidden'); const a = confirmAction; confirmAction = null; $('confirm-yes').textContent = 'מחק'; a(); }
+  if (confirmAction) { e.stopImmediatePropagation(); $('confirm').classList.add('hidden'); const a = confirmAction; confirmAction = null; $('confirm-yes').textContent = 'מחק'; $('confirm-no').textContent = 'ביטול'; a(); }
 }, true);
 $('confirm-no').addEventListener('click', () => { confirmAction = null; $('confirm-yes').textContent = 'מחק'; });
 
@@ -837,3 +884,45 @@ $('gring-yes').onclick = () => {
   openGroup(gid);
   $('btn-gvoice').click();
 };
+
+// ================= חברים וחסימות =================
+async function socialAct(action, other) {
+  try { await api('social/' + action, { other }); }
+  catch (err) { alertBox(err.message); }
+}
+function ask(text, yesLabel, noLabel, action) {
+  $('confirm-text').textContent = text;
+  $('confirm-yes').textContent = yesLabel;
+  $('confirm-no').textContent = noLabel;
+  $('confirm-yes').classList.remove('hidden');
+  $('confirm').classList.remove('hidden');
+  confirmAction = action;
+}
+$('btn-friend').onclick = () => {
+  const so = social(), id = state.current, p = state.players.find(x => x.id === id);
+  if (!p) return;
+  if (so.friends.includes(id)) ask(`להסיר את ${p.name} מהחברים?`, 'הסר', 'ביטול', () => socialAct('unfriend', id));
+  else if (so.outgoing.includes(id)) socialAct('cancel', id);
+  else if (so.incoming.includes(id)) socialAct('accept', id);
+  else socialAct('request', id);
+};
+$('btn-block').onclick = () => {
+  const id = state.current, p = state.players.find(x => x.id === id);
+  if (!p) return;
+  if (social().blocked.includes(id)) return socialAct('unblock', id);
+  ask(`לחסום את ${p.name}? הוא לא יוכל לשלוח לך הודעות, להתקשר אליך או להוסיף אותך לקבוצות. הוא גם יוסר מהחברים שלך.`, 'חסום', 'ביטול', () => {
+    if (call && call.peer === id) { api('signal', { to: id, type: 'hangup' }).catch(() => {}); endCall(); }
+    socialAct('block', id);
+  });
+};
+$('btn-unblock').onclick = () => socialAct('unblock', state.current);
+$('btn-gwarn-leave').onclick = () => $('btn-gleave').click();
+
+// נכנסתי לקבוצה שיש בה מישהו שחסמתי: להישאר או לעזוב?
+function showBlockWarn(d) {
+  const who = d.names.length === 1 ? `השחקן שחסמת, ${d.names[0]},` : `השחקנים שחסמת, ${d.names.join(', ')},`;
+  ask(`${who} נמצא בקבוצה "${d.groupName}". תרצה להישאר או לעזוב?`, 'עזוב', 'הישאר', async () => {
+    if (gcall && gcall.gid === d.group) leaveGroupVoice();
+    await api('group/leave', { group: d.group }).catch(err => alertBox(err.message));
+  });
+}

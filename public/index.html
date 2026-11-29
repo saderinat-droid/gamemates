@@ -71,12 +71,23 @@
         <div>אתה: <b id="my-name"></b></div>
         <button class="link" id="btn-change">החלף משחק</button>
       </div>
+      <div id="req-sec" class="hidden">
+        <h3>בקשות חברות <span class="badge" id="req-count"></span></h3>
+        <ul id="requests" class="plist"></ul>
+      </div>
+      <h3>חברים</h3>
+      <ul id="friends" class="plist"></ul>
+      <p class="muted small" id="no-friends">עדיין אין לך חברים. פתח שיחה עם שחקן ולחץ "הוסף לחברים".</p>
       <div class="sec-head"><h3>קבוצות וחדרים</h3><button class="btn small-btn" id="btn-new-group">+ חדש</button></div>
       <ul id="groups"></ul>
       <p class="muted small" id="no-groups">עדיין אין קבוצות. לחץ "+ חדש" כדי לפתוח קבוצה או חדר.</p>
       <h3>שחקנים</h3>
-      <ul id="players"></ul>
+      <ul id="players" class="plist"></ul>
       <p class="muted" id="no-players">עדיין אין כאן אף אחד אחר. השאר את הדף פתוח – כשמישהו יצטרף הוא יופיע כאן.</p>
+      <details id="blocked-sec" class="hidden">
+        <summary>חסומים (<span id="blocked-count">0</span>)</summary>
+        <ul id="blocked" class="plist"></ul>
+      </details>
     </aside>
     <main class="chat">
       <div id="chat-empty" class="chat-empty">בחר שחקן או קבוצה מהרשימה כדי לפתוח שיחה 💬</div>
@@ -87,7 +98,9 @@
             <div class="muted small">שם המשתמש שלו במשחק: <b id="chat-with-2"></b> · שלך: <b id="chat-me"></b></div>
           </div>
           <div class="row">
+            <button class="btn secondary small-btn" id="btn-friend">+ הוסף לחברים</button>
             <button class="btn call-btn" id="btn-call" title="שיחה קולית">📞 שיחה קולית</button>
+            <button class="btn secondary small-btn" id="btn-block">חסום</button>
             <button class="btn secondary small-btn" id="btn-clear" title="מחק שיחה">מחק שיחה</button>
           </div>
         </div>
@@ -102,6 +115,10 @@
             <button class="btn secondary small-btn" id="btn-gleave">צא מהקבוצה</button>
           </div>
         </div>
+        <div class="warn-bar hidden" id="group-warn">
+          <span>⚠️ בקבוצה הזו נמצא שחקן שחסמת: <b id="group-warn-names"></b></span>
+          <button class="btn secondary small-btn" id="btn-gwarn-leave">צא מהקבוצה</button>
+        </div>
         <div class="voice-bar hidden" id="voice-bar">
           <span>🔊 בשיחה הקולית: <b id="voice-names"></b></span>
           <span class="row">
@@ -110,6 +127,10 @@
           </span>
         </div>
         <div id="messages" class="messages"></div>
+        <div class="join-room hidden" id="blocked-bar">
+          <span>🚫 חסמת את השחקן הזה. הוא לא יכול לשלוח לך הודעות, להתקשר אליך או להוסיף אותך לקבוצות.</span>
+          <button class="btn secondary" id="btn-unblock">בטל חסימה</button>
+        </div>
         <div class="join-room hidden" id="join-room">
           <span>זה חדר פתוח. הצטרף כדי לראות את ההודעות ולדבר עם כולם.</span>
           <button class="btn" id="btn-gjoin">הצטרף לחדר</button>
