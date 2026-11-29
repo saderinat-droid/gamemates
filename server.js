@@ -26,7 +26,10 @@ let pool = null;
 async function loadData() {
   if (DATABASE_URL) {
     const { Pool } = require('pg');
-    pool = new Pool({ connectionString: DATABASE_URL, max: 3 });
+    // Neon מוסיף לכתובת channel_binding=require, שספריית pg לא מכירה. מסירים אותו
+    let conn = DATABASE_URL;
+    try { const u = new URL(DATABASE_URL); u.searchParams.delete('channel_binding'); conn = u.toString(); } catch {}
+    pool = new Pool({ connectionString: conn, max: 3 });
     await pool.query('CREATE TABLE IF NOT EXISTS gamemates_store (id INT PRIMARY KEY, data JSONB NOT NULL, updated TIMESTAMPTZ DEFAULT now())');
     const r = await pool.query('SELECT data FROM gamemates_store WHERE id = 1');
     if (r.rows[0]) db = { ...db, ...r.rows[0].data };
