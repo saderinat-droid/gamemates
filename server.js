@@ -166,9 +166,25 @@ function playersFor(user) {
 function broadcastPlayers(game) {
   for (const id of online.keys()) {
     const u = db.users[id];
-    if (u && u.game === game) { send(id, 'players', playersFor(u)); send(id, 'groups', groupsFor(u)); }
+    if (u && u.game === game) { send(id, 'players', playersFor(u)); send(id, 'groups', groupsFor(u)); send(id, 'rooms', roomsFor(game)); }
   }
 }
+
+// ---------- חדרי שיחה קבועים: 6 בכל משחק ----------
+const ROOMS = [
+  { n: 1, name: 'חדר 1', cap: 2 }, { n: 2, name: 'חדר 2', cap: 2 },
+  { n: 3, name: 'חדר 3', cap: 3 }, { n: 4, name: 'חדר 4', cap: 3 },
+  { n: 5, name: 'חדר 5', cap: 4 }, { n: 6, name: 'חדר 6', cap: 4 },
+];
+const roomId = (game, n) => `room:${game}:${n}`;
+function roomsFor(game) {
+  return ROOMS.map(r => {
+    const id = roomId(game, r.n);
+    return { id, name: r.name, cap: r.cap, people: [...(voice.get(id) || [])].map(uid => ({ id: uid, name: db.users[uid]?.name || '' })) };
+  });
+}
+// כל אחד נמצא בשיחה קולית אחת בכל פעם
+function leaveAllVoice(uid) { for (const gid of [...voice.keys()]) leaveVoice(gid, uid); }
 
 // ---------- קבוצות וחדרים ----------
 const voice = new Map(); // groupId -> Set(userId): מי נמצא עכשיו בשיחה הקולית של הקבוצה
@@ -507,8 +523,10 @@ const server = http.createServer(async (req, res) => {
           if (!voice.has(g.id)) voice.set(g.id, new Set());
           const set = voice.get(g.id);
           if (set.size >= 8) return json(res, 400, { error: 'בשיחה הקולית יש כבר 8 אנשים' });
+          leaveAllVoice(u.id);
           const others = [...set];
           set.add(u.id);
+          voice.set(g.id, set);
           // מי שפותח שיחה קבוצתית: מצלצלים לחברי הקבוצה שמחוברים עכשיו (send מגיע רק למחוברים)
           if (!others.length) for (const id of g.members) if (id !== u.id && !blockedBy(id, u.id)) send(id, 'gring', { group: g.id, groupName: g.name, fromName: u.name });
           broadcastPlayers(u.game);
@@ -519,6 +537,32 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { ok: true });
       }
       return json(res, 404, { error: 'לא נמצא' });
+    }
+
+    // ---------- חדרי שיחה ----------
+    if (req.method === 'POST' && (url.pathname === '/api/room/join' || url.pathname === '/api/room/leave')) {
+      const body = await readBody(req);
+      const u = auth(body.id, body.token);
+      if (!u) return json(res, 401, { error: 'צריך להתחבר מחדש' });
+      const r = ROOMS.find(x => roomId(u.game, x.n) === body.room);
+      if (!r) return json(res, 404, { error: 'החדר לא נמצא' });
+      const id = body.room;
+      if (url.pathname === '/api/room/leave') {
+        leaveVoice(id, u.id);
+        broadcastPlayers(u.game);
+        return json(res, 200, { ok: true });
+      }
+      const set = voice.get(id) || new Set();
+      if (set.has(u.id)) return json(res, 200, { peers: [...set].filter(x => x !== u.id) });
+      if (set.size >= r.cap) return json(res, 400, { error: `${r.name} מלא (${set.size}/${r.cap}). נסה חדר אחר.` });
+      // מי שחסם אותך לא ישמע אותך גם בחדר
+      if ([...set].some(x => blockedBy(x, u.id))) return json(res, 403, { error: 'לא ניתן להיכנס לחדר הזה כרגע.' });
+      leaveAllVoice(u.id);
+      const others = [...set];
+      set.add(u.id);
+      voice.set(id, set);
+      broadcastPlayers(u.game);
+      return json(res, 200, { peers: others });
     }
 
     // ---------- חברים וחסימות ----------

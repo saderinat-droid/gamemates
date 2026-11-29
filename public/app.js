@@ -202,6 +202,7 @@ function connect() {
   es.addEventListener('signal', e => onSignal(JSON.parse(e.data)));
   es.addEventListener('groups', e => { state.groups = JSON.parse(e.data); renderGroups(); syncGroupVoice(); updateHeader(); });
   es.addEventListener('gring', e => showGroupRing(JSON.parse(e.data)));
+  es.addEventListener('rooms', e => { state.rooms = JSON.parse(e.data); renderRooms(); syncGroupVoice(); });
   es.addEventListener('social', e => { state.social = JSON.parse(e.data); renderPlayers(); renderGroups(); updateHeader(); });
   es.addEventListener('blockwarn', e => showBlockWarn(JSON.parse(e.data)));
   es.addEventListener('left', e => {
@@ -435,7 +436,7 @@ async function flushIce() {
 $('btn-call').onclick = async () => {
   const p = state.players.find(x => x.id === state.current);
   if (!p || !p.online || call) return;
-  if (gcall) { alertBox('קודם צא מהשיחה הקולית של הקבוצה'); return; }
+  if (gcall) { alertBox('קודם צא מהשיחה הקולית שאתה נמצא בה'); return; }
   call = { peer: p.id, name: p.name, caller: true, ice: [] };
   showCall('מבקש גישה למיקרופון...');
   try {
@@ -737,27 +738,31 @@ function dropPeer(uid) {
   gcall.peers.delete(uid);
 }
 
-$('btn-gvoice').onclick = async () => {
-  const g = curGroup();
-  if (!g || gcall) return;
+// כניסה לשיחה קולית של קבוצה או של חדר שיחה. אם כבר בשיחה אחרת, יוצאים ממנה קודם
+async function joinVoice(id) {
   if (call) { alertBox('קודם סיים את השיחה הקולית הפרטית'); return; }
+  if (gcall && gcall.gid === id) return;
+  if (gcall) leaveGroupVoice();
+  const isRoom = id.startsWith('room:');
   try {
     const stream = await getMic();
-    gcall = { gid: g.id, stream, peers: new Map() };
-    const r = await api('group/voice', { group: g.id, join: true });
+    gcall = { gid: id, stream, peers: new Map(), room: isRoom, confirmed: false };
+    const r = isRoom ? await api('room/join', { room: id }) : await api('group/voice', { group: id, join: true });
     // מי שמצטרף מתקשר לכל מי שכבר בשיחה
     for (const uid of r.peers) {
       const p = groupPeer(uid);
       const offer = await p.pc.createOffer();
       await p.pc.setLocalDescription(offer);
-      api('signal', { to: uid, type: 'g-offer', data: { group: g.id, sdp: offer } }).catch(() => {});
+      api('signal', { to: uid, type: 'g-offer', data: { group: id, sdp: offer } }).catch(() => {});
     }
-    updateGroupHeader();
+    updateHeader(); renderRooms();
   } catch (e) {
-    if (gcall) leaveGroupVoice();
+    if (gcall && gcall.gid === id) leaveGroupVoice(true);
+    renderRooms();
     alertBox(e.name === 'NotAllowedError' ? 'לא אישרת גישה למיקרופון' : (e.message || 'שגיאה'));
   }
-};
+}
+$('btn-gvoice').onclick = () => { const g = curGroup(); if (g) joinVoice(g.id); };
 
 async function onGroupSignal(s) {
   if (!gcall || s.data?.group !== gcall.gid) return;
@@ -788,6 +793,14 @@ function syncGroupVoice() {
   // אם השיחה הקבוצתית שצלצלה כבר נגמרה, מסתירים את ההתראה
   if (gringGroup) { const g = state.groups.find(x => x.id === gringGroup); if (!g || !g.voice.length) hideGroupRing(); }
   if (!gcall) return;
+  if (gcall.room) {
+    const r = (state.rooms || []).find(x => x.id === gcall.gid);
+    const ids = r ? r.people.map(p => p.id) : [];
+    if (ids.includes(state.me)) gcall.confirmed = true;
+    else if (gcall.confirmed) return leaveGroupVoice(true);   // השרת הוציא אותי (למשל נכנסתי לשיחה אחרת)
+    for (const uid of [...gcall.peers.keys()]) if (!ids.includes(uid)) dropPeer(uid);
+    return;
+  }
   const g = state.groups.find(x => x.id === gcall.gid);
   if (!g || !g.member) return leaveGroupVoice(true);
   for (const uid of [...gcall.peers.keys()]) if (!g.voice.includes(uid)) dropPeer(uid);
@@ -799,7 +812,8 @@ function leaveGroupVoice(silent) {
   for (const uid of [...c.peers.keys()]) dropPeer(uid);
   c.stream.getTracks().forEach(t => t.stop());
   gcall = null;
-  if (!silent) api('group/voice', { group: c.gid, join: false }).catch(() => {});
+  if (!silent) (c.room ? api('room/leave', { room: c.gid }) : api('group/voice', { group: c.gid, join: false })).catch(() => {});
+  renderRooms();
   $('btn-gmute').textContent = 'השתק';
   $('btn-gmute').classList.remove('muted-on');
   updateHeader();
@@ -968,3 +982,46 @@ $('mg-delete').onclick = () => {
     api('group/delete', { group: g.id }).catch(err => alertBox(err.message));
   });
 };
+
+// ================= חדרי שיחה (6 בכל משחק, עם מקסימום אנשים) =================
+function renderRooms() {
+  const ul = $('rooms');
+  ul.innerHTML = '';
+  for (const r of state.rooms || []) {
+    const inside = gcall && gcall.gid === r.id;
+    const full = r.people.length >= r.cap && !inside;
+    const li = document.createElement('li');
+    li.className = (inside ? 'in' : '') + (full ? ' full' : '');
+    const info = document.createElement('span');
+    info.className = 'rinfo';
+    const title = document.createElement('span');
+    title.innerHTML = `🔊 <b></b> <span class="cap">${r.people.length}/${r.cap}</span>`;
+    title.querySelector('b').textContent = r.name;
+    info.append(title);
+    const who = document.createElement('span');
+    who.className = 'preview';
+    who.textContent = r.people.length ? r.people.map(p => p.id === state.me ? 'אתה' : p.name).join(', ') : 'ריק';
+    info.append(who);
+    li.append(info);
+    const btns = document.createElement('span');
+    btns.className = 'rbtns';
+    if (inside) {
+      const m = document.createElement('button');
+      const muted = !gcall.stream.getAudioTracks()[0]?.enabled;
+      m.className = 'rb mute' + (muted ? ' on' : ''); m.textContent = muted ? 'בטל השתקה' : 'השתק';
+      m.onclick = () => { const t = gcall.stream.getAudioTracks()[0]; t.enabled = !t.enabled; renderRooms(); };
+      const l = document.createElement('button');
+      l.className = 'rb leave'; l.textContent = 'צא';
+      l.onclick = () => leaveGroupVoice();
+      btns.append(m, l);
+    } else {
+      const j = document.createElement('button');
+      j.className = 'rb join'; j.disabled = full;
+      j.textContent = full ? 'מלא' : 'היכנס';
+      j.onclick = () => joinVoice(r.id);
+      btns.append(j);
+    }
+    li.append(btns);
+    ul.append(li);
+  }
+}
