@@ -1,5 +1,5 @@
-// GameMates - שרת ללא תלויות חיצוניות
-// מגיש את האתר, שומר משתמשים והודעות בקובץ data.json,
+// GameMates - שרת
+// מגיש את האתר, שומר משתמשים והודעות (במסד נתונים Postgres אם הוגדר DATABASE_URL, אחרת בקובץ data.json),
 // מעביר הודעות בזמן אמת (SSE) ומתווך בין שחקנים לשיחות קוליות (WebRTC)
 const http = require('http');
 const fs = require('fs');
@@ -11,6 +11,8 @@ const PORT = process.env.PORT || 3000;
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 const PUBLIC = path.join(__dirname, 'public');
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
+// כתובת מסד נתונים Postgres (למשל מ-Neon, בחינם). אם יש, הנתונים נשמרים שם ולא בקובץ
+const DATABASE_URL = process.env.DATABASE_URL || '';
 
 // ---------- שמירת נתונים ----------
 // accounts: { id: { id, username, salt, hash, created } } - חשבון עם שם משתמש וסיסמה
@@ -19,7 +21,46 @@ const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 // users: { id: { id, token, account, game, name, created } } - השם של החשבון בכל משחק
 // messages: [ { id, from, to, text, time, kind } ]  kind: 'text' | 'call'
 let db = { accounts: {}, sessions: {}, users: {}, messages: [] };
-try { db = { ...db, ...JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')) }; } catch { /* קובץ חדש */ }
+let pool = null;
+
+async function loadData() {
+  if (DATABASE_URL) {
+    const { Pool } = require('pg');
+    pool = new Pool({ connectionString: DATABASE_URL, max: 3 });
+    await pool.query('CREATE TABLE IF NOT EXISTS gamemates_store (id INT PRIMARY KEY, data JSONB NOT NULL, updated TIMESTAMPTZ DEFAULT now())');
+    const r = await pool.query('SELECT data FROM gamemates_store WHERE id = 1');
+    if (r.rows[0]) db = { ...db, ...r.rows[0].data };
+    console.log('הנתונים נטענו ממסד הנתונים');
+  } else {
+    try { db = { ...db, ...JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')) }; } catch { /* קובץ חדש */ }
+  }
+}
+
+// כתיבה אחת בכל פעם. אם הגיע שינוי בזמן כתיבה, כותבים שוב בסוף
+let writing = null, dirtyAgain = false;
+async function writeData() {
+  if (writing) { dirtyAgain = true; return writing; }
+  writing = (async () => {
+    do {
+      dirtyAgain = false;
+      const json = JSON.stringify(db);
+      try {
+        if (pool) {
+          await pool.query('INSERT INTO gamemates_store (id, data) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated = now()', [json]);
+        } else {
+          const tmp = DATA_FILE + '.tmp';
+          fs.writeFileSync(tmp, json);
+          fs.renameSync(tmp, DATA_FILE);
+        }
+      } catch (e) {
+        console.error('שמירת הנתונים נכשלה, מנסה שוב:', e.message);
+        dirtyAgain = true;
+        await new Promise(r => setTimeout(r, 2000));
+      }
+    } while (dirtyAgain);
+  })();
+  try { await writing; } finally { writing = null; }
+}
 
 // ---------- חשבונות ----------
 const hashPass = (password, salt) => crypto.scryptSync(password, salt, 64).toString('hex');
@@ -44,15 +85,16 @@ const addFail = ip => fails.set(ip, [...(fails.get(ip) || []), Date.now()].slice
 let saveTimer = null;
 function save() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    const tmp = DATA_FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(db));
-    fs.renameSync(tmp, DATA_FILE);
-  }, 200);
+  saveTimer = setTimeout(() => { saveTimer = null; writeData(); }, 300);
 }
-function flush() { if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; fs.writeFileSync(DATA_FILE, JSON.stringify(db)); } }
-process.on('SIGINT', () => { flush(); process.exit(0); });
-process.on('SIGTERM', () => { flush(); process.exit(0); });
+async function shutdown() {
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+  await writeData().catch(() => {});
+  if (pool) await pool.end().catch(() => {});
+  process.exit(0);
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
 
 const key = (game, name) => game.toLowerCase() + '\u0000' + name.toLowerCase();
 function findUser(game, name) {
@@ -303,4 +345,9 @@ const server = http.createServer(async (req, res) => {
   });
 });
 
-server.listen(PORT, () => console.log(`האתר רץ בכתובת http://localhost:${PORT}`));
+loadData().then(() => {
+  server.listen(PORT, () => console.log(`האתר רץ בכתובת http://localhost:${PORT}`));
+}).catch(e => {
+  console.error('לא הצלחתי לטעון את הנתונים:', e.message);
+  process.exit(1);
+});
