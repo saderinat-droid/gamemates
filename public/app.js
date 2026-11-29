@@ -205,7 +205,10 @@ function connect() {
   es.addEventListener('social', e => { state.social = JSON.parse(e.data); renderPlayers(); renderGroups(); updateHeader(); });
   es.addEventListener('blockwarn', e => showBlockWarn(JSON.parse(e.data)));
   es.addEventListener('left', e => {
-    const gid = JSON.parse(e.data).group;
+    const d = JSON.parse(e.data), gid = d.group;
+    if (d.reason === 'kicked') alertBox(`הוציאו אותך מהקבוצה "${d.groupName}".`);
+    else if (d.reason === 'deleted') alertBox(`הקבוצה "${d.groupName}" נמחקה על ידי מי שפתח אותה.`);
+    $('manage').classList.add('hidden');
     delete state.chats['g:' + gid];
     if (gcall && gcall.gid === gid) leaveGroupVoice(true);
     if (state.current === 'g:' + gid) closeChat();
@@ -618,10 +621,12 @@ function updateGroupHeader() {
   $('group-name').textContent = g.name;
   $('group-type').textContent = g.open ? 'חדר פתוח' : 'קבוצה פרטית';
   $('group-type').className = 'tag' + (g.open ? ' open' : '');
-  const names = g.members.map(m => (m.id === state.me ? 'אתה' : m.name) + (m.online ? ' ●' : ''));
+  const names = g.members.map(m => (m.id === g.ownerId ? '👑 ' : '') + (m.id === state.me ? 'אתה' : m.name) + (m.online ? ' ●' : ''));
   $('group-members').textContent = `${g.members.length} חברים: ${names.join(', ')}`;
   const inVoice = gcall && gcall.gid === g.id;
   ['btn-gvoice', 'btn-gadd', 'btn-gleave'].forEach(id => $(id).classList.toggle('hidden', !g.member));
+  $('btn-gmanage').classList.toggle('hidden', !g.owner);
+  if (!$('manage').classList.contains('hidden')) renderManage();
   $('btn-gvoice').classList.toggle('hidden', !g.member || inVoice);
   const blockedHere = g.members.filter(m => social().blocked.includes(m.id)).map(m => m.name);
   $('group-warn').classList.toggle('hidden', !g.member || !blockedHere.length);
@@ -926,3 +931,40 @@ function showBlockWarn(d) {
     await api('group/leave', { group: d.group }).catch(err => alertBox(err.message));
   });
 }
+
+// ================= ניהול קבוצה (בעל הכתר) =================
+function renderManage() {
+  const g = curGroup();
+  if (!g || !g.owner) { $('manage').classList.add('hidden'); return; }
+  $('mg-name').textContent = g.name;
+  const ul = $('mg-list');
+  ul.innerHTML = '';
+  for (const m of g.members) {
+    const li = document.createElement('li');
+    const n = document.createElement('span');
+    n.innerHTML = `<span class="dot ${m.online ? '' : 'off'}"></span>`;
+    n.append((m.id === g.ownerId ? '👑 ' : '') + (m.id === state.me ? 'אתה' : m.name));
+    li.append(n);
+    if (m.id !== state.me) {
+      const k = document.createElement('button');
+      k.className = 'kick'; k.textContent = 'הוצא';
+      k.onclick = () => {
+        $('manage').classList.add('hidden');
+        ask(`להוציא את ${m.name} מ${g.name}?${g.open ? ' הוא לא יוכל להצטרף שוב לבד, רק אם מישהו יוסיף אותו.' : ''}`, 'הוצא', 'ביטול',
+          () => api('group/kick', { group: g.id, member: m.id }).catch(err => alertBox(err.message)));
+      };
+      li.append(k);
+    }
+    ul.append(li);
+  }
+}
+$('btn-gmanage').onclick = () => { renderManage(); $('manage').classList.remove('hidden'); };
+$('mg-close').onclick = () => $('manage').classList.add('hidden');
+$('mg-delete').onclick = () => {
+  const g = curGroup(); if (!g) return;
+  $('manage').classList.add('hidden');
+  ask(`למחוק את "${g.name}"? כל ההודעות יימחקו, והקבוצה תיעלם אצל כל ${g.members.length} החברים. אי אפשר לבטל את זה.`, 'מחק', 'ביטול', () => {
+    if (gcall && gcall.gid === g.id) leaveGroupVoice(true);
+    api('group/delete', { group: g.id }).catch(err => alertBox(err.message));
+  });
+};

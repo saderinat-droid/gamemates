@@ -175,7 +175,7 @@ const voice = new Map(); // groupId -> Set(userId): מי נמצא עכשיו ב�
 const isMember = (g, uid) => g && g.members.includes(uid);
 function groupView(g, uid) {
   return {
-    id: g.id, name: g.name, open: g.open, owner: g.owner === uid, member: isMember(g, uid),
+    id: g.id, name: g.name, open: g.open, owner: g.owner === uid, ownerId: g.owner, member: isMember(g, uid),
     members: g.members.map(id => db.users[id]).filter(Boolean).map(publicUser),
     voice: [...(voice.get(g.id) || [])],
   };
@@ -424,6 +424,7 @@ const server = http.createServer(async (req, res) => {
       // הצטרפות לחדר פתוח
       if (action === 'join') {
         if (!g.open) return json(res, 403, { error: 'זו קבוצה פרטית. רק חבר בה יכול להוסיף אותך.' });
+        if ((g.banned || []).includes(u.id)) return json(res, 403, { error: 'הוציאו אותך מהחדר הזה. רק חבר בו יכול להחזיר אותך.' });
         if (!isMember(g, u.id)) {
           if (g.members.length >= 50) return json(res, 400, { error: 'החדר מלא' });
           g.members.push(u.id);
@@ -445,11 +446,38 @@ const server = http.createServer(async (req, res) => {
         if (!add.length) return json(res, 400, { error: skipped.length ? `לא ניתן להוסיף את ${skipped.map(id => db.users[id].name).join(', ')}` : 'לא נבחרו אנשים' });
         if (g.members.length + add.length > 50) return json(res, 400, { error: 'אפשר עד 50 אנשים בקבוצה' });
         g.members.push(...add);
+        g.banned = (g.banned || []).filter(id => !add.includes(id));   // מי שהוחזר כבר לא מורחק
         addGroupMessage(g, u.id, `${u.name} הוסיף את ${add.map(id => db.users[id].name).join(', ')}`, 'system');
         broadcastPlayers(u.game);
         for (const id of add) send(id, 'history', db.messages.filter(m => m.group ? isMember(db.groups[m.group], id) : (m.from === id || m.to === id)));
         warnBlocked(g, add);
         return json(res, 200, { ok: true, skipped: skipped.map(id => db.users[id].name) });
+      }
+
+      // ----- רק מי שפתח את הקבוצה (בעל הכתר) -----
+      // הוצאת חבר מהקבוצה
+      if (action === 'kick') {
+        if (g.owner !== u.id) return json(res, 403, { error: 'רק מי שפתח את הקבוצה יכול להוציא אנשים' });
+        const k = body.member;
+        if (k === u.id || !isMember(g, k)) return json(res, 400, { error: 'השחקן לא בקבוצה' });
+        leaveVoice(g.id, k);
+        g.members = g.members.filter(id => id !== k);
+        (g.banned ||= []).push(k);     // בחדר פתוח: לא יכול להצטרף שוב לבד
+        addGroupMessage(g, u.id, `${u.name} הוציא את ${db.users[k]?.name || ''}`, 'system');
+        send(k, 'left', { group: g.id, reason: 'kicked', groupName: g.name });
+        broadcastPlayers(u.game);
+        return json(res, 200, { ok: true });
+      }
+      // מחיקת הקבוצה עם כל ההודעות שלה
+      if (action === 'delete') {
+        if (g.owner !== u.id) return json(res, 403, { error: 'רק מי שפתח את הקבוצה יכול למחוק אותה' });
+        voice.delete(g.id);
+        delete db.groups[g.id];
+        db.messages = db.messages.filter(m => m.group !== g.id);
+        save();
+        for (const id of g.members) send(id, 'left', { group: g.id, reason: id === u.id ? 'deleted-by-me' : 'deleted', groupName: g.name });
+        broadcastPlayers(u.game);
+        return json(res, 200, { ok: true });
       }
 
       // יציאה מהקבוצה. קבוצה שנשארה ריקה נמחקת עם ההודעות שלה
@@ -461,7 +489,11 @@ const server = http.createServer(async (req, res) => {
           db.messages = db.messages.filter(m => m.group !== g.id);
           save();
         } else {
-          if (g.owner === u.id) g.owner = g.members[0];
+          if (g.owner === u.id) {
+            // הכתר עובר הלאה: לחבר הבא ברשימה
+            g.owner = g.members[0];
+            addGroupMessage(g, u.id, `👑 ${db.users[g.owner]?.name || ''} מנהל עכשיו את הקבוצה`, 'system');
+          }
           addGroupMessage(g, u.id, `${u.name} יצא`, 'system');
         }
         send(u.id, 'left', { group: g.id });

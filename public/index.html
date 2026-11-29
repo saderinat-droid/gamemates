@@ -112,6 +112,7 @@
           <div class="row">
             <button class="btn call-btn" id="btn-gvoice">🎧 הצטרף לשיחה קולית</button>
             <button class="btn secondary small-btn" id="btn-gadd">+ הוסף אנשים</button>
+            <button class="btn secondary small-btn crown-btn hidden" id="btn-gmanage">👑 ניהול</button>
             <button class="btn secondary small-btn" id="btn-gleave">צא מהקבוצה</button>
           </div>
         </div>
@@ -189,6 +190,19 @@
       <button class="btn" id="gm-ok">צור</button>
     </div>
   </form>
+</div>
+
+<!-- ניהול קבוצה: רק למי שפתח אותה -->
+<div id="manage" class="call hidden">
+  <div class="call-card gcard">
+    <div class="call-name">👑 ניהול <span id="mg-name"></span></div>
+    <div class="muted small">אתה פתחת את הקבוצה, אז רק אתה יכול להוציא אנשים ולמחוק אותה.</div>
+    <ul id="mg-list" class="mg-list"></ul>
+    <div class="row mg-actions">
+      <button class="btn hangup" id="mg-delete">🗑 מחק את הקבוצה</button>
+      <button class="btn secondary" id="mg-close">סגור</button>
+    </div>
+  </div>
 </div>
 
 <!-- חלון אישור -->
