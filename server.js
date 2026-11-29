@@ -432,6 +432,8 @@ const server = http.createServer(async (req, res) => {
           if (set.size >= 8) return json(res, 400, { error: 'בשיחה הקולית יש כבר 8 אנשים' });
           const others = [...set];
           set.add(u.id);
+          // מי שפותח שיחה קבוצתית: מצלצלים לחברי הקבוצה שמחוברים עכשיו (send מגיע רק למחוברים)
+          if (!others.length) for (const id of g.members) if (id !== u.id) send(id, 'gring', { group: g.id, groupName: g.name, fromName: u.name });
           broadcastPlayers(u.game);
           return json(res, 200, { peers: others });   // המצטרף מתקשר לכל מי שכבר בשיחה
         }

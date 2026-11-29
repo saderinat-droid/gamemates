@@ -201,6 +201,7 @@ function connect() {
   });
   es.addEventListener('signal', e => onSignal(JSON.parse(e.data)));
   es.addEventListener('groups', e => { state.groups = JSON.parse(e.data); renderGroups(); syncGroupVoice(); updateHeader(); });
+  es.addEventListener('gring', e => showGroupRing(JSON.parse(e.data)));
   es.addEventListener('left', e => {
     const gid = JSON.parse(e.data).group;
     delete state.chats['g:' + gid];
@@ -354,6 +355,7 @@ function showCall(stateText, { ringing = false, incoming = false, active = false
   $('call-accept').classList.toggle('hidden', !incoming);
   $('call-mute').classList.toggle('hidden', !active);
   $('call-hangup').textContent = incoming ? 'דחה' : 'נתק';
+  if (ringing) startRing(incoming ? 'in' : 'out', call.name); else stopRing();
   updateHeader();
 }
 
@@ -471,6 +473,7 @@ function endCall(message, missed = false) {
   call = null;
   clearTimeout(c.ringTimer);
   clearInterval(c.timer);
+  stopRing();
   // רק מי שהתקשר רושם את השיחה בהיסטוריה, כדי שלא תירשם פעמיים
   if (c.caller) {
     const seconds = c.start ? (Date.now() - c.start) / 1000 : 0;
@@ -730,6 +733,8 @@ async function onGroupSignal(s) {
 
 // כשמישהו יוצא מהשיחה (או מתנתק), סוגרים את החיבור אליו
 function syncGroupVoice() {
+  // אם השיחה הקבוצתית שצלצלה כבר נגמרה, מסתירים את ההתראה
+  if (gringGroup) { const g = state.groups.find(x => x.id === gringGroup); if (!g || !g.voice.length) hideGroupRing(); }
   if (!gcall) return;
   const g = state.groups.find(x => x.id === gcall.gid);
   if (!g || !g.member) return leaveGroupVoice(true);
@@ -754,4 +759,81 @@ $('btn-gmute').onclick = () => {
   t.enabled = !t.enabled;
   $('btn-gmute').textContent = t.enabled ? 'השתק' : 'בטל השתקה';
   $('btn-gmute').classList.toggle('muted-on', !t.enabled);
+};
+
+// ================= צלצול =================
+// הצלילים נוצרים בדפדפן (בלי קובץ שמע). דפדפנים מרשים להשמיע צליל רק אחרי שלחצו פעם אחת על הדף
+let actx = null, ringLoop = null, titleLoop = null, gringGroup = null, gringStop = null;
+const baseTitle = document.title;
+function audioCtx() {
+  if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch { return null; } }
+  if (actx.state === 'suspended') actx.resume().catch(() => {});
+  return actx;
+}
+document.addEventListener('pointerdown', audioCtx, { capture: true });
+document.addEventListener('keydown', audioCtx, { capture: true });
+
+function tone(freq, delay, dur, vol = 0.18) {
+  const ctx = audioCtx(); if (!ctx) return;
+  const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + delay;
+  o.type = 'sine'; o.frequency.value = freq;
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(vol, t + 0.02);
+  g.gain.setValueAtTime(vol, t + dur - 0.05);
+  g.gain.linearRampToValueAtTime(0, t + dur);
+  o.connect(g).connect(ctx.destination);
+  o.start(t); o.stop(t + dur + 0.02);
+}
+// 'in': צלצול למי שמתקשרים אליו. 'out': טוּ... טוּ... למי שמתקשר
+function startRing(kind, name) {
+  if (document.body.dataset.ringing === kind) return;
+  stopRing();
+  document.body.dataset.ringing = kind;
+  const play = kind === 'in'
+    ? () => { tone(880, 0, 0.35); tone(660, 0.4, 0.35); tone(880, 0.8, 0.35); tone(660, 1.2, 0.35); }
+    : () => tone(425, 0, 1.0, 0.08);
+  play();
+  ringLoop = setInterval(play, kind === 'in' ? 3000 : 4000);
+  if (kind === 'in') {
+    navigator.vibrate?.([400, 200, 400]);
+    // אם האתר פתוח בלשונית אחרת, הכותרת מהבהבת
+    let on = false;
+    titleLoop = setInterval(() => { on = !on; document.title = on ? `📞 ${name} מתקשר אליך` : baseTitle; }, 1000);
+  }
+}
+function stopRing() {
+  clearInterval(ringLoop); clearInterval(titleLoop);
+  ringLoop = titleLoop = null;
+  document.title = baseTitle;
+  delete document.body.dataset.ringing;
+}
+
+// שיחה קבוצתית התחילה: צלצול קצר והתראה עם כפתור הצטרפות
+function showGroupRing(d) {
+  if (gcall || call) return;   // כבר בשיחה
+  gringGroup = d.group;
+  $('gring-name').textContent = d.fromName;
+  $('gring-group').textContent = d.groupName;
+  $('gring').classList.remove('hidden');
+  document.body.dataset.gring = d.group;
+  let n = 0;
+  const play = () => { tone(784, 0, 0.25); tone(988, 0.3, 0.35); };
+  play();
+  clearInterval(gringStop);
+  gringStop = setInterval(() => { if (++n >= 3) clearInterval(gringStop); else play(); }, 2500);
+  setTimeout(() => { if (gringGroup === d.group) hideGroupRing(); }, 45000);
+}
+function hideGroupRing() {
+  gringGroup = null;
+  clearInterval(gringStop);
+  $('gring').classList.add('hidden');
+  delete document.body.dataset.gring;
+}
+$('gring-no').onclick = hideGroupRing;
+$('gring-yes').onclick = () => {
+  const gid = gringGroup;
+  hideGroupRing();
+  if (!gid) return;
+  openGroup(gid);
+  $('btn-gvoice').click();
 };
