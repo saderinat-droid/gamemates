@@ -3,3 +3,4 @@ data.json
 data.json.tmp
 .env
 screenshots/
+step*.png
