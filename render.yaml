@@ -1,0 +1,18 @@
+# הגדרות לאירוח ב-Render (Blueprint). Render קורא את הקובץ הזה ויוצר את השירות לבד.
+services:
+  - type: web
+    name: gamemates
+    runtime: node
+    plan: starter            # דיסק קבוע דורש תוכנית בתשלום. בלעדיו הנתונים נמחקים בכל הפעלה מחדש
+    buildCommand: "true"     # אין מה להתקין: האתר בלי תלויות חיצוניות
+    startCommand: node server.js
+    healthCheckPath: /api/config
+    disk:
+      name: data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: DATA_FILE
+        value: /data/data.json
+      - key: GOOGLE_CLIENT_ID
+        sync: false          # Render ישאל אותך את הערך. אפשר להשאיר ריק אם אין עדיין

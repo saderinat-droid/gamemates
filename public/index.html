@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GameMates – מצא עם מי לשחק</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://accounts.google.com/gsi/client" async></script>
+</head>
+<body>
+
+<!-- מסך 1: פתיחה -->
+<section id="screen-welcome" class="screen active">
+  <div class="center">
+    <h1>GameMates</h1>
+    <p class="lead">המקום הזה נותן לך לשחק עם אנשים<br>ולהתחבר עם אנשים אחרים</p>
+    <button class="btn" id="btn-start">המשך</button>
+  </div>
+</section>
+
+<!-- מסך התחברות -->
+<section id="screen-login" class="screen">
+  <div class="center">
+    <h2 id="login-title">התחברות</h2>
+    <p class="muted" id="login-sub">התחבר כדי שהשיחות והנתונים שלך יישמרו</p>
+    <div id="google-area" class="hidden">
+      <div id="google-btn"></div>
+      <div class="divider"><span>או עם שם משתמש וסיסמה</span></div>
+    </div>
+    <form id="login-form" class="login-form">
+      <input id="username" class="input" type="text" placeholder="שם משתמש באתר" autocomplete="username" dir="auto" required minlength="3" maxlength="20">
+      <p class="hint" id="username-hint">לא חייב להיות השם שלך במשחק. אף שחקן אחר לא יראה אותו.</p>
+      <input id="password" class="input" type="password" placeholder="סיסמה (לפחות 6 תווים)" autocomplete="current-password" dir="ltr" required minlength="6">
+      <button class="btn" id="login-submit">התחבר</button>
+    </form>
+    <p class="error" id="login-error"></p>
+    <button class="link" id="login-toggle">אין לך חשבון? הירשם</button>
+  </div>
+</section>
+
+<!-- מסך 2: בחירת משחק -->
+<section id="screen-games" class="screen">
+  <div class="page">
+    <div class="topbar"><span class="muted small">מחובר כ-<b id="acct-label" dir="auto"></b></span> <button class="link" id="btn-logout">התנתק</button></div>
+    <h2>באיזה משחק תרצה לשחק?</h2>
+    <input id="game-search" class="input" placeholder="חפש משחק...">
+    <div id="games-list" class="games"></div>
+  </div>
+</section>
+
+<!-- מסך 3: שם משתמש במשחק -->
+<section id="screen-name" class="screen">
+  <div class="center">
+    <h2>מה השם שלך ב<span id="chosen-game"></span>?</h2>
+    <input id="name-input" class="input" placeholder="שם המשתמש שלך במשחק" maxlength="40">
+    <p class="muted small">זה השם שהשחקנים האחרים יראו, כדי שיוכלו להוסיף אותך במשחק.</p>
+    <div class="row">
+      <button class="btn secondary" id="btn-back">חזרה</button>
+      <button class="btn" id="btn-join">המשך</button>
+    </div>
+    <p class="error" id="name-error"></p>
+  </div>
+</section>
+
+<!-- מסך 4: שחקנים וצ'אט -->
+<section id="screen-lobby" class="screen">
+  <div class="lobby">
+    <aside class="sidebar">
+      <div class="me">
+        <div class="game-title" id="lobby-game"></div>
+        <div>אתה: <b id="my-name"></b></div>
+        <button class="link" id="btn-change">החלף משחק</button>
+      </div>
+      <h3>שחקנים</h3>
+      <ul id="players"></ul>
+      <p class="muted" id="no-players">עדיין אין כאן אף אחד אחר. השאר את הדף פתוח – כשמישהו יצטרף הוא יופיע כאן.</p>
+    </aside>
+    <main class="chat">
+      <div id="chat-empty" class="chat-empty">בחר שחקן מהרשימה כדי לפתוח איתו שיחה 💬</div>
+      <div id="chat-box" class="hidden">
+        <div class="chat-header">
+          <div>
+            <div>שיחה עם <b id="chat-with"></b> <span class="status" id="chat-status"></span></div>
+            <div class="muted small">שם המשתמש שלו במשחק: <b id="chat-with-2"></b> · שלך: <b id="chat-me"></b></div>
+          </div>
+          <div class="row">
+            <button class="btn call-btn" id="btn-call" title="שיחה קולית">📞 שיחה קולית</button>
+            <button class="btn secondary small-btn" id="btn-clear" title="מחק שיחה">מחק שיחה</button>
+          </div>
+        </div>
+        <div id="messages" class="messages"></div>
+        <form id="msg-form" class="msg-form">
+          <input id="msg-input" class="input" placeholder="כתוב הודעה..." autocomplete="off">
+          <button class="btn">שלח</button>
+        </form>
+      </div>
+    </main>
+  </div>
+</section>
+
+<!-- חלון שיחה קולית -->
+<div id="call" class="call hidden">
+  <div class="call-card">
+    <div class="avatar" id="call-avatar"></div>
+    <div class="call-name" id="call-name"></div>
+    <div class="call-state" id="call-state"></div>
+    <div class="row">
+      <button class="btn accept hidden" id="call-accept">ענה</button>
+      <button class="btn secondary hidden" id="call-mute">השתק</button>
+      <button class="btn hangup" id="call-hangup">נתק</button>
+    </div>
+  </div>
+</div>
+<audio id="remote-audio" autoplay></audio>
+
+<!-- חלון אישור -->
+<div id="confirm" class="call hidden">
+  <div class="call-card">
+    <div id="confirm-text"></div>
+    <div class="row">
+      <button class="btn secondary" id="confirm-no">ביטול</button>
+      <button class="btn hangup" id="confirm-yes">מחק</button>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

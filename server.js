@@ -1,0 +1,306 @@
+// GameMates - שרת ללא תלויות חיצוניות
+// מגיש את האתר, שומר משתמשים והודעות בקובץ data.json,
+// מעביר הודעות בזמן אמת (SSE) ומתווך בין שחקנים לשיחות קוליות (WebRTC)
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const PORT = process.env.PORT || 3000;
+// מזהה הלקוח של Google (מקבלים ב-Google Cloud Console). בלי זה כפתור Google לא יוצג
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+const PUBLIC = path.join(__dirname, 'public');
+const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
+
+// ---------- שמירת נתונים ----------
+// accounts: { id: { id, username, salt, hash, created } } - חשבון עם שם משתמש וסיסמה
+//           או { id, googleId, email, created }            - חשבון Google
+// sessions: { token: accountId }                         - התחברויות פעילות
+// users: { id: { id, token, account, game, name, created } } - השם של החשבון בכל משחק
+// messages: [ { id, from, to, text, time, kind } ]  kind: 'text' | 'call'
+let db = { accounts: {}, sessions: {}, users: {}, messages: [] };
+try { db = { ...db, ...JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')) }; } catch { /* קובץ חדש */ }
+
+// ---------- חשבונות ----------
+const hashPass = (password, salt) => crypto.scryptSync(password, salt, 64).toString('hex');
+const findAccount = username => Object.values(db.accounts).find(a => a.username && a.username.toLowerCase() === username.toLowerCase());
+const accountOf = session => db.accounts[db.sessions[session]] || null;
+function newSession(accountId) {
+  const t = crypto.randomBytes(32).toString('hex');
+  db.sessions[t] = accountId;
+  save();
+  return t;
+}
+function accountInfo(a) {
+  const profiles = Object.values(db.users).filter(u => u.account === a.id).map(u => ({ game: u.game, name: u.name }));
+  // label: מה שמוצג לך (רק לך) בראש האתר. שם המשתמש באתר לא מוצג לשחקנים אחרים
+  return { label: a.username || a.email, google: !a.username, profiles };
+}
+// הגבלת ניסיונות התחברות שגויים
+const fails = new Map();
+const tooMany = ip => (fails.get(ip) || []).filter(t => Date.now() - t < 10 * 60000).length >= 10;
+const addFail = ip => fails.set(ip, [...(fails.get(ip) || []), Date.now()].slice(-20));
+
+let saveTimer = null;
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    const tmp = DATA_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(db));
+    fs.renameSync(tmp, DATA_FILE);
+  }, 200);
+}
+function flush() { if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; fs.writeFileSync(DATA_FILE, JSON.stringify(db)); } }
+process.on('SIGINT', () => { flush(); process.exit(0); });
+process.on('SIGTERM', () => { flush(); process.exit(0); });
+
+const key = (game, name) => game.toLowerCase() + '\u0000' + name.toLowerCase();
+function findUser(game, name) {
+  const k = key(game, name);
+  return Object.values(db.users).find(u => key(u.game, u.name) === k);
+}
+const publicUser = u => ({ id: u.id, name: u.name, online: online.has(u.id) });
+
+// ---------- חיבורים פעילים ----------
+const online = new Map(); // userId -> Set(res)
+
+function send(userId, event, data) {
+  const conns = online.get(userId);
+  if (!conns) return false;
+  const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const res of conns) res.write(payload);
+  return true;
+}
+
+// רשימת שחקנים עבור משתמש: כל המחוברים באותו משחק + מי שדיברו איתו בעבר
+function playersFor(user) {
+  const ids = new Set();
+  for (const id of online.keys()) if (db.users[id]?.game === user.game) ids.add(id);
+  for (const m of db.messages) {
+    if (m.from === user.id) ids.add(m.to);
+    if (m.to === user.id) ids.add(m.from);
+  }
+  ids.delete(user.id);
+  return [...ids].map(id => db.users[id]).filter(Boolean).map(publicUser);
+}
+
+function broadcastPlayers(game) {
+  for (const id of online.keys()) {
+    const u = db.users[id];
+    if (u && u.game === game) send(id, 'players', playersFor(u));
+  }
+}
+
+function auth(id, token) {
+  const u = db.users[id];
+  return u && u.token === token ? u : null;
+}
+
+// ---------- עזרי HTTP ----------
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let body = '';
+    req.on('data', c => { body += c; if (body.length > 2e5) req.destroy(); });
+    req.on('end', () => { try { resolve(JSON.parse(body || '{}')); } catch (e) { reject(e); } });
+    req.on('error', reject);
+  });
+}
+function json(res, code, obj) {
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(obj));
+}
+const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'application/javascript', '.png': 'image/png' };
+
+function addMessage(from, to, text, kind = 'text') {
+  const m = { id: crypto.randomUUID(), from, to, text, time: Date.now(), kind };
+  db.messages.push(m);
+  save();
+  send(to, 'message', m);
+  send(from, 'message', m);
+  return m;
+}
+
+// ---------- נתיבים ----------
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x');
+
+  try {
+    // הרשמה עם שם משתמש וסיסמה
+    if (req.method === 'POST' && url.pathname === '/api/register') {
+      const { username, password } = await readBody(req);
+      const un = String(username || '').trim();
+      const pw = String(password || '');
+      if (!/^[\p{L}\p{N}_.\-]{3,20}$/u.test(un)) return json(res, 400, { error: 'שם המשתמש צריך להיות 3-20 תווים: אותיות, מספרים, _ . או -' });
+      if (pw.length < 6 || pw.length > 200) return json(res, 400, { error: 'הסיסמה צריכה להיות לפחות 6 תווים' });
+      if (pw.toLowerCase() === un.toLowerCase()) return json(res, 400, { error: 'הסיסמה לא יכולה להיות זהה לשם המשתמש' });
+      if (findAccount(un)) return json(res, 409, { error: 'שם המשתמש הזה כבר תפוס. בחר שם אחר.' });
+      const salt = crypto.randomBytes(16).toString('hex');
+      const a = { id: crypto.randomUUID(), username: un, salt, hash: hashPass(pw, salt), created: Date.now() };
+      db.accounts[a.id] = a;
+      return json(res, 200, { session: newSession(a.id), ...accountInfo(a) });
+    }
+
+    // התחברות
+    if (req.method === 'POST' && url.pathname === '/api/login') {
+      const ip = req.socket.remoteAddress;
+      if (tooMany(ip)) return json(res, 429, { error: 'יותר מדי ניסיונות. נסה שוב בעוד כמה דקות.' });
+      const { username, password } = await readBody(req);
+      const a = findAccount(String(username || '').trim());
+      const ok = a && crypto.timingSafeEqual(Buffer.from(a.hash, 'hex'), Buffer.from(hashPass(String(password || ''), a.salt), 'hex'));
+      if (!ok) { addFail(ip); return json(res, 401, { error: 'שם משתמש או סיסמה לא נכונים' }); }
+      return json(res, 200, { session: newSession(a.id), ...accountInfo(a) });
+    }
+
+    // הגדרות לדפדפן: האם כניסה עם Google פעילה
+    if (req.method === 'GET' && url.pathname === '/api/config') {
+      return json(res, 200, { googleClientId: GOOGLE_CLIENT_ID });
+    }
+
+    // כניסה עם Google: הדפדפן מקבל מ-Google אסימון חתום, והשרת בודק אותו מול Google
+    if (req.method === 'POST' && url.pathname === '/api/google') {
+      if (!GOOGLE_CLIENT_ID) return json(res, 400, { error: 'כניסה עם Google לא מוגדרת באתר' });
+      const { credential } = await readBody(req);
+      if (!credential || typeof credential !== 'string' || credential.length > 5000) return json(res, 400, { error: 'כניסה עם Google נכשלה' });
+      let info;
+      try {
+        const r = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(credential));
+        info = await r.json();
+        if (!r.ok) throw new Error();
+      } catch { return json(res, 401, { error: 'כניסה עם Google נכשלה. נסה שוב.' }); }
+      const okIssuer = info.iss === 'accounts.google.com' || info.iss === 'https://accounts.google.com';
+      const verified = info.email_verified === true || info.email_verified === 'true';
+      if (info.aud !== GOOGLE_CLIENT_ID || !okIssuer || Number(info.exp) * 1000 < Date.now() || !info.email || !verified) {
+        return json(res, 401, { error: 'כניסה עם Google נכשלה' });
+      }
+      const email = String(info.email).toLowerCase();
+      let a = Object.values(db.accounts).find(x => x.googleId === info.sub);
+      if (!a) {
+        a = { id: crypto.randomUUID(), googleId: info.sub, email, created: Date.now() };
+        db.accounts[a.id] = a;
+      }
+      a.email = email;
+      return json(res, 200, { session: newSession(a.id), ...accountInfo(a) });
+    }
+
+    // מי מחובר
+    if (req.method === 'POST' && url.pathname === '/api/me') {
+      const { session } = await readBody(req);
+      const a = accountOf(session);
+      if (!a) return json(res, 401, { error: 'צריך להתחבר מחדש' });
+      return json(res, 200, accountInfo(a));
+    }
+
+    // התנתקות
+    if (req.method === 'POST' && url.pathname === '/api/logout') {
+      const { session } = await readBody(req);
+      delete db.sessions[session];
+      save();
+      return json(res, 200, { ok: true });
+    }
+
+    // כניסה למשחק: השם שלך במשחק שייך לחשבון שלך
+    if (req.method === 'POST' && url.pathname === '/api/join') {
+      const { session, game, name } = await readBody(req);
+      const a = accountOf(session);
+      if (!a) return json(res, 401, { error: 'צריך להתחבר מחדש' });
+      const g = String(game || '').trim().slice(0, 60);
+      const n = String(name || '').trim().slice(0, 40);
+      if (!g || !n) return json(res, 400, { error: 'חסר משחק או שם' });
+      if (a.username && n.toLowerCase() === a.username.toLowerCase()) {
+        return json(res, 400, { error: 'השם במשחק לא יכול להיות זהה לשם המשתמש שלך באתר. בחר שם אחר.' });
+      }
+      const taken = findUser(g, n);
+      if (taken && taken.account !== a.id) return json(res, 409, { error: 'השם הזה כבר תפוס במשחק הזה. בחר שם אחר.' });
+      // לכל חשבון יש פרופיל אחד בכל משחק. אם שינית שם, השיחות נשארות איתך
+      let u = Object.values(db.users).find(x => x.account === a.id && x.game.toLowerCase() === g.toLowerCase());
+      if (u) { u.name = n; }
+      else {
+        u = { id: crypto.randomUUID(), token: crypto.randomBytes(24).toString('hex'), account: a.id, game: g, name: n, created: Date.now() };
+        db.users[u.id] = u;
+      }
+      save();
+      broadcastPlayers(u.game);
+      return json(res, 200, { id: u.id, token: u.token, name: u.name, game: u.game });
+    }
+
+    // ערוץ אירועים בזמן אמת
+    if (req.method === 'GET' && url.pathname === '/api/events') {
+      const u = auth(url.searchParams.get('id'), url.searchParams.get('token'));
+      if (!u) { res.writeHead(401); return res.end(); }
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      if (!online.has(u.id)) online.set(u.id, new Set());
+      online.get(u.id).add(res);
+      // היסטוריית השיחות של המשתמש
+      const history = db.messages.filter(m => m.from === u.id || m.to === u.id);
+      res.write(`event: history\ndata: ${JSON.stringify(history)}\n\n`);
+      broadcastPlayers(u.game);
+      const ping = setInterval(() => res.write(': ping\n\n'), 25000);
+      req.on('close', () => {
+        clearInterval(ping);
+        const set = online.get(u.id);
+        if (set) { set.delete(res); if (!set.size) online.delete(u.id); }
+        broadcastPlayers(u.game);
+      });
+      return;
+    }
+
+    // הודעת טקסט (נשמרת, ונמסרת גם אם הצד השני לא מחובר עכשיו)
+    if (req.method === 'POST' && url.pathname === '/api/message') {
+      const { id, token, to, text } = await readBody(req);
+      const u = auth(id, token);
+      const t = String(text || '').trim().slice(0, 1000);
+      if (!u || !db.users[to] || !t || to === u.id) return json(res, 400, { error: 'לא ניתן לשלוח' });
+      addMessage(u.id, to, t);
+      return json(res, 200, { ok: true });
+    }
+
+    // תיווך לשיחה קולית: offer / answer / ice / hangup / reject / busy
+    if (req.method === 'POST' && url.pathname === '/api/signal') {
+      const { id, token, to, type, data } = await readBody(req);
+      const u = auth(id, token);
+      if (!u || !db.users[to]) return json(res, 400, { error: 'לא ניתן' });
+      if (!['offer', 'answer', 'ice', 'hangup', 'reject', 'busy'].includes(type)) return json(res, 400, { error: 'סוג לא מוכר' });
+      const delivered = send(to, 'signal', { from: u.id, fromName: u.name, type, data });
+      return json(res, 200, { ok: true, delivered });
+    }
+
+    // רישום שיחה קולית שהסתיימה בהיסטוריה
+    if (req.method === 'POST' && url.pathname === '/api/calllog') {
+      const { id, token, to, seconds, missed } = await readBody(req);
+      const u = auth(id, token);
+      if (!u || !db.users[to]) return json(res, 400, { error: 'לא ניתן' });
+      const s = Math.max(0, Math.min(86400, Number(seconds) || 0));
+      const text = missed ? 'שיחה קולית שלא נענתה' :
+        `שיחה קולית · ${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+      addMessage(u.id, to, text, 'call');
+      return json(res, 200, { ok: true });
+    }
+
+    // מחיקת היסטוריית שיחה עם שחקן מסוים (רק אצל שני הצדדים בבת אחת)
+    if (req.method === 'POST' && url.pathname === '/api/clear') {
+      const { id, token, with: other } = await readBody(req);
+      const u = auth(id, token);
+      if (!u) return json(res, 400, { error: 'לא ניתן' });
+      db.messages = db.messages.filter(m => !((m.from === u.id && m.to === other) || (m.from === other && m.to === u.id)));
+      save();
+      send(u.id, 'cleared', { with: other });
+      send(other, 'cleared', { with: u.id });
+      broadcastPlayers(u.game);
+      return json(res, 200, { ok: true });
+    }
+  } catch {
+    return json(res, 400, { error: 'בקשה לא תקינה' });
+  }
+
+  // קבצים סטטיים
+  const file = url.pathname === '/' ? '/index.html' : url.pathname;
+  const full = path.normalize(path.join(PUBLIC, file));
+  if (!full.startsWith(PUBLIC + path.sep)) { res.writeHead(403); return res.end(); }
+  fs.readFile(full, (err, data) => {
+    if (err) { res.writeHead(404); return res.end('Not found'); }
+    res.writeHead(200, { 'Content-Type': (TYPES[path.extname(full)] || 'text/plain') + '; charset=utf-8' });
+    res.end(data);
+  });
+});
+
+server.listen(PORT, () => console.log(`האתר רץ בכתובת http://localhost:${PORT}`));

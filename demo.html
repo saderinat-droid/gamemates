@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GameMates הדמיה</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: friendly, simple, clean like a chat app
+   IDEA: a game lobby — tiles of games, then a live room of players
+   PICTURE: the working app itself, screen by screen
+   COLOUR and TYPE: white ground, indigo accent, Rubik (Hebrew)
+   LAYOUT: centered welcome, grid of games, sidebar + chat */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#111216);--ink:light-dark(#1d1d1f,#f2f2f5);--soft:light-dark(#f6f6f8,#1b1c22);--line:light-dark(#e6e6ea,#2a2b33);--muted:light-dark(#6b6b75,#9a9aa6);--acc:#4f46e5;--acc2:light-dark(#e8e6ff,#2c2a5c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Rubik,Arial,sans-serif;overflow-x:clip}
+.screen{display:none;min-height:100vh}.screen.on{display:block}
+.hidden{display:none!important}
+.center{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;gap:20px}
+h1{font-size:clamp(40px,8vw,64px);font-weight:800;margin:0;line-height:1.05}
+h1 span{color:var(--acc)}
+h2{font-size:clamp(24px,4vw,32px);margin:0;line-height:1.15;text-wrap:balance}
+.lead{font-size:clamp(19px,3vw,24px);margin:0;color:var(--muted);line-height:1.6}
+.btn{background:var(--acc);color:#fff;border:0;min-height:48px;padding:0 40px;font:500 18px Rubik,Arial,sans-serif;border-radius:12px;cursor:pointer}
+.btn:hover{background:#4338ca}.btn:focus-visible,.input:focus-visible,.game:focus-visible,li:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.btn.sec{background:var(--soft);color:var(--ink);border:1px solid var(--line)}
+.link{background:none;border:0;color:var(--acc);cursor:pointer;font:14px Rubik,Arial,sans-serif;padding:6px 0}
+.row{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+.input{width:100%;max-width:420px;min-height:48px;padding:10px 16px;font:16px Rubik,Arial,sans-serif;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink)}
+.err{color:#d32f2f;min-height:1.4em;margin:0}
+.muted{color:var(--muted)}.small{font-size:13px}
+.note{position:fixed;bottom:10px;left:10px;font-size:13px;color:var(--muted);background:var(--soft);border:1px solid var(--line);padding:4px 10px;border-radius:8px;z-index:5}
+.page{max-width:1040px;margin:0 auto;padding:44px 20px 60px;text-align:center}
+.page .input{margin:20px auto 28px;display:block}
+.games{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
+.game{border:1px solid var(--line);border-radius:14px;padding:18px 10px;cursor:pointer;background:var(--soft);transition:transform .15s,border-color .15s;font:500 15px Rubik,Arial,sans-serif;color:var(--ink);display:flex;flex-direction:column;align-items:center;gap:10px}
+.game:hover{border-color:var(--acc);transform:translateY(-2px)}
+.tile{width:52px;height:52px;border-radius:14px;display:grid;place-items:center;color:#fff;font-weight:800;font-size:20px;box-shadow:inset 0 -4px 0 rgba(0,0,0,.18)}
+.cnt{font-size:12px;color:var(--muted);font-weight:400}
+.lobby{display:flex;height:100vh}
+.side{width:300px;border-inline-end:1px solid var(--line);padding:20px;overflow-y:auto;background:var(--soft)}
+.me{padding-bottom:14px;border-bottom:1px solid var(--line);margin-bottom:12px}
+.gt{font-size:22px;font-weight:700}
+h3{font-size:16px;margin:8px 0}
+#players{list-style:none;padding:0;margin:0}
+#players li{padding:10px 12px;border-radius:10px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;min-height:44px}
+#players li:hover{background:var(--line)}#players li.sel{background:var(--acc2)}
+.dot{width:9px;height:9px;background:#22c55e;border-radius:50%;display:inline-block;margin-inline-end:8px}
+.badge{background:#ef4444;color:#fff;border-radius:10px;padding:0 8px;font-size:12px}
+.chat{flex:1;display:flex;flex-direction:column}
+.empty{margin:auto;color:var(--muted);font-size:18px;padding:20px;text-align:center}
+#box{display:flex;flex-direction:column;height:100%}
+.ch{padding:14px 20px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.msgs{flex:1;overflow-y:auto;padding:20px;display:flex;flex-direction:column;gap:8px}
+.m{max-width:72%;padding:9px 14px;border-radius:14px;background:var(--soft);border:1px solid var(--line);align-self:flex-end;overflow-wrap:anywhere}
+.m.mine{background:var(--acc);border-color:var(--acc);color:#fff;align-self:flex-start}
+.m .t{font-size:11px;opacity:.65}
+.typing{font-size:13px;color:var(--muted);padding:0 20px 6px;min-height:22px}
+form.f{display:flex;gap:10px;padding:12px 20px;border-top:1px solid var(--line)}
+form.f .input{max-width:none}
+.back-mobile{display:none}
+.ch .row{justify-content:flex-start}
+.callb{background:#16a34a;padding:0 18px;font-size:15px;min-height:44px}.callb:hover{background:#15803d}
+.sb{min-height:44px;padding:0 14px;font-size:14px}
+.m.log{align-self:center;background:light-dark(#ecfdf5,#0f2a1c);border-color:light-dark(#bbf7d0,#14532d);color:light-dark(#166534,#86efac);font-size:14px}
+.pv{display:block;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:190px}
+#players li>span:first-child{min-width:0}
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:10;padding:20px}
+.card{background:var(--bg);border-radius:20px;padding:30px 26px;width:min(340px,100%);text-align:center;display:flex;flex-direction:column;align-items:center;gap:14px;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+.av{width:84px;height:84px;border-radius:50%;background:var(--acc);color:#fff;font-size:36px;font-weight:700;display:grid;place-items:center}
+.ov.ring .av{animation:pulse 1.2s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(79,70,229,.55)}100%{box-shadow:0 0 0 22px rgba(79,70,229,0)}}
+.cn{font-size:22px;font-weight:700}.cs{color:var(--muted);min-height:1.4em}
+.bars{display:flex;gap:4px;height:26px;align-items:end}.bars i{width:5px;background:#16a34a;border-radius:3px;height:20%}
+.ok{background:#16a34a}.ok:hover{background:#15803d}.no{background:#dc2626}.no:hover{background:#b91c1c}
+.btn.sec.on{background:#fde68a;color:#1d1d1f}
+.saved{font-size:12px;color:var(--muted);margin-top:6px}
+body:has(#s4.on) .note{display:none}
+@media(max-width:700px){
+ .lobby{flex-direction:column;height:auto;min-height:100vh}
+ .side{width:100%;border:0;border-bottom:1px solid var(--line)}
+ .lobby.chatting .side{display:none}
+ .lobby:not(.chatting) .chat{display:none}
+ #box{height:100vh}
+ .back-mobile{display:inline}
+}
+@media(prefers-reduced-motion:reduce){.game{transition:none}.ov.ring .av{animation:none}}
+.lform{display:flex;flex-direction:column;gap:12px;width:100%;max-width:420px}
+.lform .input{max-width:none}
+.topbar{display:flex;justify-content:flex-end;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}
+.st{font-size:13px;margin-inline-start:6px}
+.hint{margin:-4px 0 0;font-size:13px;color:var(--muted);text-align:start}
+.gbtn{display:flex;align-items:center;justify-content:center;gap:10px;min-height:48px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);font:500 16px Rubik,Arial,sans-serif;cursor:pointer}
+.gbtn:hover{background:var(--soft)}.gbtn:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.divider{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:14px;margin:4px 0}
+.divider::before,.divider::after{content:"";flex:1;height:1px;background:var(--line)}
+.btn:disabled{opacity:.6;cursor:default}
+</style>
+</head>
+<body>
+<div class="note">הדמיה בלי בוטים: פתח את הדף בשתי לשוניות כדי לדבר בין שני משתמשים</div>
+
+<section id="s1" class="screen on">
+  <div class="center">
+    <h1>Game<span>Mates</span></h1>
+    <p class="lead">המקום הזה נותן לך לשחק עם אנשים<br>ולהתחבר עם אנשים אחרים</p>
+    <button class="btn" id="start">המשך</button>
+  </div>
+</section>
+
+<section id="s5" class="screen">
+  <div class="center">
+    <h2 id="ltitle">התחברות</h2>
+    <p class="muted" id="lsub">התחבר כדי שהשיחות והנתונים שלך יישמרו</p>
+    <div class="lform">
+      <button type="button" class="gbtn" id="gbtn"><svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>המשך עם Google</button>
+      <div class="divider"><span>או עם שם משתמש וסיסמה</span></div>
+    </div>
+    <form id="lform" class="lform">
+      <input id="email" class="input" type="text" placeholder="שם משתמש באתר" autocomplete="username" dir="auto" required minlength="3" maxlength="20" aria-label="שם משתמש באתר">
+      <p class="hint" id="uhint">לא חייב להיות השם שלך במשחק. אף שחקן אחר לא יראה אותו.</p>
+      <input id="pass" class="input" type="password" placeholder="סיסמה (לפחות 6 תווים)" dir="ltr" required minlength="6" aria-label="סיסמה">
+      <button class="btn" id="lbtn">התחבר</button>
+    </form>
+    <p class="err" id="lerr"></p>
+    <button class="link" id="ltoggle">אין לך חשבון? הירשם</button>
+  </div>
+</section>
+
+<section id="s2" class="screen">
+  <div class="page">
+    <div class="topbar"><span class="muted small">מחובר כ-<b id="acct" dir="ltr"></b></span><button class="link" id="logout">התנתק</button></div>
+    <h2>באיזה משחק תרצה לשחק?</h2>
+    <input id="search" class="input" placeholder="חפש משחק..." aria-label="חפש משחק">
+    <div id="games" class="games"></div>
+  </div>
+</section>
+
+<section id="s3" class="screen">
+  <div class="center">
+    <h2>מה השם שלך ב<span id="gname"></span>?</h2>
+    <input id="name" class="input" placeholder="שם המשתמש שלך במשחק" maxlength="40" aria-label="שם משתמש">
+    <p class="muted small">זה השם שהשחקנים האחרים יראו, כדי שיוכלו להוסיף אותך במשחק.</p>
+    <div class="row">
+      <button class="btn sec" id="back">חזרה</button>
+      <button class="btn" id="join">המשך</button>
+    </div>
+    <p class="err" id="err"></p>
+  </div>
+</section>
+
+<section id="s4" class="screen">
+  <div class="lobby" id="lobby">
+    <aside class="side">
+      <div class="me">
+        <div class="gt" id="lgame"></div>
+        <div>אתה: <b id="myname"></b></div>
+        <button class="link" id="change">החלף משחק</button>
+        <div class="saved">ההודעות נשמרות. גם אם יצאת וחזרת, הן יחכו לך כאן.</div>
+      </div>
+      <h3>שחקנים (<span id="pcount">0</span> מחוברים)</h3>
+      <ul id="players"></ul>
+      <p class="muted small" id="nobody">עדיין אין כאן אף אחד אחר. כשמישהו אמיתי ייכנס למשחק הזה הוא יופיע כאן.<br><br>כדי לנסות: פתח את הדף בלשונית נוספת, הירשם עם שם משתמש אחר ובחר אותו משחק.</p>
+    </aside>
+    <main class="chat">
+      <div id="empty" class="empty">בחר שחקן מהרשימה כדי לפתוח איתו שיחה</div>
+      <div id="box" class="hidden">
+        <div class="ch">
+          <div>
+            <button class="link back-mobile" id="backlist">→ לרשימה</button>
+            <div>שיחה עם <b id="with"></b> <span class="st" id="st"></span></div>
+            <div class="muted small">השם שלו במשחק: <b id="with2"></b> · השם שלך: <b id="me2"></b></div>
+          </div>
+          <div class="row">
+            <button class="btn callb" id="callbtn">שיחה קולית</button>
+            <button class="btn sec sb" id="clear">מחק שיחה</button>
+          </div>
+        </div>
+        <div id="msgs" class="msgs"></div>
+        <form class="f" id="form">
+          <input id="msg" class="input" placeholder="כתוב הודעה..." autocomplete="off" aria-label="הודעה">
+          <button class="btn">שלח</button>
+        </form>
+      </div>
+    </main>
+  </div>
+</section>
+
+<div id="cf" class="ov hidden" role="dialog" aria-modal="true">
+  <div class="card">
+    <div id="cft"></div>
+    <div class="row"><button class="btn sec" id="cfn">ביטול</button><button class="btn no" id="cfy">מחק</button></div>
+  </div>
+</div>
+<div id="info" class="ov hidden" role="dialog" aria-modal="true">
+  <div class="card">
+    <div class="cn" id="infot">שיחה קולית</div>
+    <div class="muted" id="infob"></div>
+    <button class="btn" id="infook">הבנתי</button>
+  </div>
+</div>
+
+<script>
+{
+const GAMES=[['Minecraft','#3f8f3a'],['Fortnite','#7c3aed'],['Roblox','#e11d48'],['League of Legends','#b7892b'],['Valorant','#ef4444'],['Counter-Strike 2','#d97706'],['Call of Duty: Warzone','#4b5563'],['Apex Legends','#c2410c'],['Overwatch 2','#f97316'],['Dota 2','#991b1b'],['Rocket League','#2563eb'],['EA FC','#059669'],['GTA V Online','#16a34a'],['Among Us','#dc2626'],['PUBG','#ca8a04'],['Rainbow Six Siege','#334155'],['World of Warcraft','#1d4ed8'],['Brawl Stars','#eab308'],['Clash Royale','#0284c7'],['Genshin Impact','#0d9488'],['Fall Guys','#db2777'],['Destiny 2','#475569'],['Rust','#b45309'],['Dead by Daylight','#7f1d1d'],['Terraria','#15803d'],['Stardew Valley','#65a30d'],['Sea of Thieves','#0f766e'],['Hearthstone','#a16207'],['NBA 2K','#ea580c'],['Lethal Company','#525252'],['Helldivers 2','#ca8a04'],['Marvel Rivals','#be123c']];
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const show=n=>{document.querySelectorAll('.screen').forEach(s=>s.classList.remove('on'));$('s'+n).classList.add('on');scrollTo(0,0)};
+
+// "שרת" משותף לכל הלשוניות בדפדפן הזה (באתר האמיתי זה השרת)
+const mem={};
+const LS={get(k){try{return JSON.parse(localStorage.getItem(k))}catch{return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+const TAB={get(k){try{return JSON.parse(sessionStorage.getItem(k))}catch{return mem[k]??null}},set(k,v){try{sessionStorage.setItem(k,JSON.stringify(v))}catch{mem[k]=v}},del(k){try{sessionStorage.removeItem(k)}catch{delete mem[k]}}};
+const DB=()=>LS.get('gmd:db')||{accounts:{},users:{},messages:[]};
+let bc=null;try{bc=new BroadcastChannel('gmd')}catch{}
+function saveDB(d){LS.set('gmd:db',d);bc&&bc.postMessage('x');refresh()}
+const uid=()=>Math.random().toString(36).slice(2)+Date.now().toString(36);
+async function hash(s){try{const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('gmd|'+s));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}catch{return 'p'+s}}
+
+// מי מחובר: כל לשונית מדווחת כל 2 שניות
+function beat(){if(!S.uid)return;const p=LS.get('gmd:online')||{};p[S.uid]=Date.now();LS.set('gmd:online',p);bc&&bc.postMessage('x')}
+const isOn=id=>Date.now()-((LS.get('gmd:online')||{})[id]||0)<6000;
+setInterval(()=>{beat();refresh()},2000);
+addEventListener('pagehide',()=>{if(!S.uid)return;const p=LS.get('gmd:online')||{};delete p[S.uid];LS.set('gmd:online',p);bc&&bc.postMessage('x')});
+
+const S={email:TAB.get('gmd:email'),game:'',uid:null,cur:null};
+const counts={};{const d=DB();GAMES.forEach(([g])=>counts[g]=Object.values(d.users).filter(u=>u.game===g).length)}
+
+$('start').onclick=()=>{if(S.email&&DB().accounts[S.email])goGames();else showLogin()};
+function goGames(){$('acct').textContent=DB().accounts[S.email]?.name||S.email;renderGames();show(2);$('search').focus()}
+
+let reg=false;
+function mode(r){reg=r;$('ltitle').textContent=r?'הרשמה':'התחברות';$('lbtn').textContent=r?'הירשם':'התחבר';$('ltoggle').textContent=r?'כבר יש לך חשבון? התחבר':'אין לך חשבון? הירשם';$('lsub').textContent=r?'בחר שם משתמש וסיסמה לאתר. השיחות והנתונים שלך יישמרו בחשבון.':'התחבר כדי שהשיחות והנתונים שלך יישמרו';$('uhint').classList.toggle('hidden',!r)}
+function showLogin(){mode(false);$('lerr').textContent='';show(5);$('email').focus()}
+$('ltoggle').onclick=()=>{mode(!reg);$('lerr').textContent=''};
+$('lform').onsubmit=async e=>{
+  e.preventDefault();
+  const raw=$('email').value.trim(),em=raw.toLowerCase(),pw=$('pass').value,h=await hash(pw),d=DB();
+  if(reg){
+    if(!/^[\p{L}\p{N}_.\-]{3,20}$/u.test(raw)){$('lerr').textContent='שם המשתמש צריך להיות 3-20 תווים: אותיות, מספרים, _ . או -';return}
+    if(pw.toLowerCase()===em){$('lerr').textContent='הסיסמה לא יכולה להיות זהה לשם המשתמש';return}
+    if(d.accounts[em]){$('lerr').textContent='שם המשתמש הזה כבר תפוס. בחר שם אחר.';return}
+    d.accounts[em]={hash:h,name:raw};saveDB(d)}
+  else if(!d.accounts[em]||d.accounts[em].hash!==h){$('lerr').textContent='שם משתמש או סיסמה לא נכונים';return}
+  S.email=em;TAB.set('gmd:email',em);$('pass').value='';goGames();
+};
+$('logout').onclick=()=>{S.email=null;TAB.del('gmd:email');TAB.del('gmd:game');showLogin()};
+
+function renderGames(f=''){
+  $('games').innerHTML=GAMES.filter(([n])=>n.toLowerCase().includes(f.toLowerCase())).map(([n,c])=>{
+    const ini=n.split(/[\s:]+/).filter(Boolean).slice(0,2).map(w=>w[0]).join('').toUpperCase();
+    return `<button class="game" data-g="${esc(n)}"><span class="tile" style="background:${c}">${esc(ini)}</span>${esc(n)}<span class="cnt">${counts[n]?counts[n]+' שחקנים רשומים':'עדיין אין שחקנים'}</span></button>`}).join('')||'<p class="muted">לא נמצא משחק בשם הזה</p>';
+}
+$('search').oninput=e=>renderGames(e.target.value);
+const myProfile=g=>Object.values(DB().users).find(u=>u.email===S.email&&u.game===g);
+$('games').onclick=e=>{const b=e.target.closest('.game');if(!b)return;S.game=b.dataset.g;$('gname').textContent=S.game;$('err').textContent='';$('name').value=myProfile(S.game)?.name||'';show(3);$('name').focus()};
+
+$('back').onclick=()=>show(2);
+$('name').onkeydown=e=>{if(e.key==='Enter')join()};
+$('join').onclick=()=>join();
+function join(name=$('name').value.trim()){
+  if(!name){$('err').textContent='צריך לכתוב שם משתמש';return}
+  if(name.toLowerCase()===S.email){$('err').textContent='השם במשחק לא יכול להיות זהה לשם המשתמש שלך באתר. בחר שם אחר.';show(3);return}
+  const d=DB();
+  const taken=Object.values(d.users).find(u=>u.game===S.game&&u.name.toLowerCase()===name.toLowerCase());
+  if(taken&&taken.email!==S.email){$('err').textContent='השם הזה כבר תפוס במשחק הזה. בחר שם אחר.';show(3);return}
+  let u=Object.values(d.users).find(u=>u.email===S.email&&u.game===S.game);
+  if(u)u.name=name;else{u={id:uid(),email:S.email,game:S.game,name};d.users[u.id]=u}
+  S.uid=u.id;S.cur=null;TAB.set('gmd:game',S.game);saveDB(d);beat();
+  $('lgame').textContent=S.game;$('myname').textContent=name;
+  $('box').classList.add('hidden');$('empty').classList.remove('hidden');$('lobby').classList.remove('chatting');
+  show(4);refresh();
+}
+
+const readKey=o=>'gmd:read:'+S.uid+':'+o;
+function chatWith(o,d=DB()){return d.messages.filter(m=>(m.from===S.uid&&m.to===o)||(m.from===o&&m.to===S.uid))}
+function players(d){
+  const ids=new Set();
+  for(const u of Object.values(d.users))if(u.game===S.game&&u.id!==S.uid&&isOn(u.id))ids.add(u.id);
+  for(const m of d.messages){if(m.from===S.uid)ids.add(m.to);if(m.to===S.uid)ids.add(m.from)}
+  return [...ids].map(id=>d.users[id]).filter(Boolean).map(u=>({...u,on:isOn(u.id)}));
+}
+let lastSig='';
+function refresh(){
+  if(!S.uid||!$('s4').classList.contains('on'))return;
+  const d=DB(),list=players(d);
+  const rows=list.map(p=>{const c=chatWith(p.id,d),l=c[c.length-1];
+    const unread=p.id===S.cur?0:c.filter(m=>m.from===p.id&&m.ts>(LS.get(readKey(p.id))||0)).length;
+    return {...p,l,unread}}).sort((a,b)=>(b.on-a.on)||((b.l?.ts||0)-(a.l?.ts||0)));
+  const sig=JSON.stringify([rows.map(r=>[r.id,r.on,r.l?.ts,r.unread,r.name]),S.cur,S.cur&&chatWith(S.cur,d).length]);
+  if(sig===lastSig)return;lastSig=sig;
+  $('pcount').textContent=rows.filter(r=>r.on).length;
+  $('nobody').classList.toggle('hidden',rows.length>0);
+  $('players').innerHTML=rows.map(p=>`<li tabindex="0" data-id="${esc(p.id)}" class="${p.id===S.cur?'sel':''}"><span><span class="dot" style="${p.on?'':'background:#b8b8c0'}"></span>${esc(p.name)}${p.l?`<span class="pv">${p.l.from===S.uid?'אתה: ':''}${esc(p.l.text)}</span>`:''}</span>${p.unread?`<span class="badge">${p.unread}</span>`:''}</li>`).join('');
+  if(S.cur){
+    const p=rows.find(r=>r.id===S.cur)||{...d.users[S.cur],on:isOn(S.cur)};
+    $('st').textContent=p.on?'● מחובר':'● לא מחובר';$('st').style.color=p.on?'#16a34a':'var(--muted)';
+    $('msg').placeholder=p.on?'כתוב הודעה...':'הוא לא מחובר. ההודעה תחכה לו';
+    const c=chatWith(S.cur,d);if(c.length)LS.set(readKey(S.cur),c[c.length-1].ts);
+    renderMsgs(c);
+  }
+}
+$('players').onclick=e=>{const li=e.target.closest('li');if(li)openChat(li.dataset.id)};
+$('players').onkeydown=e=>{const li=e.target.closest('li');if(li&&e.key==='Enter')openChat(li.dataset.id)};
+$('backlist').onclick=()=>{$('lobby').classList.remove('chatting')};
+function openChat(id){
+  const u=DB().users[id];if(!u)return;
+  S.cur=id;$('with').textContent=u.name;$('with2').textContent=u.name;$('me2').textContent=$('myname').textContent;
+  $('empty').classList.add('hidden');$('box').classList.remove('hidden');$('lobby').classList.add('chatting');
+  lastSig='';refresh();$('msg').focus();
+}
+const fmt=ts=>{const d=new Date(ts),n=new Date(),hm=d.toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'});return d.toDateString()===n.toDateString()?hm:d.toLocaleDateString('he-IL')+' '+hm};
+function renderMsgs(c){
+  const b=$('msgs');
+  b.innerHTML=c.map(m=>`<div class="m ${m.from===S.uid?'mine':''}">${esc(m.text)}<div class="t">${fmt(m.ts)}</div></div>`).join('');
+  b.scrollTop=b.scrollHeight;
+}
+$('form').onsubmit=e=>{
+  e.preventDefault();
+  const t=$('msg').value.trim();if(!t||!S.cur)return;
+  $('msg').value='';
+  const d=DB();d.messages.push({from:S.uid,to:S.cur,text:t.slice(0,1000),ts:Date.now()});saveDB(d);
+};
+function info(t,b){$('infot').textContent=t;$('infob').textContent=b;$('info').classList.remove('hidden');$('infook').focus()}
+$('callbtn').onclick=()=>info('שיחה קולית','באתר האמיתי הכפתור הזה פותח שיחה קולית אמיתית עם השחקן. בעמוד ההדמיה הדפדפן חוסם את המיקרופון, ולכן כאן אי אפשר לנסות אותה.');
+$('gbtn').onclick=()=>info('המשך עם Google','באתר האמיתי לחיצה כאן פותחת חלון של Google, בוחרים את החשבון שלך ונכנסים מיד, בלי סיסמה. בעמוד ההדמיה Google לא מאפשר כניסה, אז כאן תירשם עם שם משתמש וסיסמה.');
+$('infook').onclick=()=>$('info').classList.add('hidden');
+$('clear').onclick=()=>{$('cft').textContent=`למחוק את כל השיחה עם ${$('with').textContent}? היא תימחק גם אצלו.`;$('cf').classList.remove('hidden');$('cfy').focus()};
+$('cfn').onclick=()=>$('cf').classList.add('hidden');
+$('cfy').onclick=()=>{$('cf').classList.add('hidden');const d=DB(),o=S.cur;d.messages=d.messages.filter(m=>!((m.from===S.uid&&m.to===o)||(m.from===o&&m.to===S.uid)));saveDB(d)};
+$('change').onclick=()=>{const p=LS.get('gmd:online')||{};delete p[S.uid];LS.set('gmd:online',p);S.uid=null;TAB.del('gmd:game');goGames()};
+
+bc&&(bc.onmessage=refresh);
+addEventListener('storage',e=>{if(e.key&&e.key.startsWith('gmd:'))refresh()});
+
+// חזרה למקום אחרי רענון
+const g=TAB.get('gmd:game');
+if(S.email&&DB().accounts[S.email]){$('acct').textContent=DB().accounts[S.email].name||S.email;if(g&&myProfile(g)){S.game=g;join(myProfile(g).name)}}
+}
+</script>
+</body>
+</html>

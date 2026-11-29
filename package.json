@@ -1,0 +1,10 @@
+{
+  "name": "gamemates",
+  "version": "1.0.0",
+  "description": "אתר למציאת שותפים למשחקי מחשב וצ'אט ביניהם",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": { "node": ">=18" }
+}

@@ -1,0 +1,119 @@
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: "Segoe UI", Arial, sans-serif;
+  background: #fff;
+  color: #1d1d1f;
+}
+.screen { display: none; min-height: 100vh; }
+.screen.active { display: block; }
+.hidden { display: none !important; }
+
+.center {
+  min-height: 100vh;
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  text-align: center; padding: 24px; gap: 18px;
+}
+h1 { font-size: 56px; margin: 0; letter-spacing: 1px; }
+.lead { font-size: 24px; line-height: 1.6; margin: 0; color: #444; }
+
+.btn {
+  background: #4f46e5; color: #fff; border: none;
+  padding: 14px 40px; font-size: 18px; border-radius: 12px;
+  cursor: pointer; font-family: inherit;
+}
+.btn:hover { background: #4338ca; }
+.btn.secondary { background: #eee; color: #333; }
+.btn.secondary:hover { background: #ddd; }
+.link { background: none; border: none; color: #4f46e5; cursor: pointer; padding: 0; font-size: 14px; font-family: inherit; }
+.row { display: flex; gap: 12px; }
+.input {
+  width: 100%; max-width: 420px; padding: 12px 16px; font-size: 17px;
+  border: 1px solid #ccc; border-radius: 10px; font-family: inherit;
+}
+.input:focus { outline: 2px solid #4f46e5; border-color: transparent; }
+.error { color: #c00; min-height: 1em; }
+.muted { color: #888; }
+.small { font-size: 13px; }
+
+.page { max-width: 1000px; margin: 0 auto; padding: 40px 20px; text-align: center; }
+.page .input { margin: 0 auto 24px; display: block; }
+.games {
+  display: grid; gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+}
+.game {
+  border: 1px solid #e5e5e5; border-radius: 14px; padding: 20px 10px;
+  cursor: pointer; background: #fafafa; transition: .15s; font-size: 16px;
+}
+.game:hover { border-color: #4f46e5; background: #f1f0ff; transform: translateY(-2px); }
+.game .icon { font-size: 34px; display: block; margin-bottom: 8px; }
+
+.lobby { display: flex; height: 100vh; }
+.sidebar { width: 300px; border-left: 1px solid #eee; padding: 20px; overflow-y: auto; background: #fafafa; }
+.me { padding-bottom: 14px; border-bottom: 1px solid #eee; margin-bottom: 10px; }
+.game-title { font-size: 20px; font-weight: bold; margin-bottom: 4px; }
+#players { list-style: none; padding: 0; margin: 0; }
+#players li {
+  padding: 12px; border-radius: 10px; cursor: pointer;
+  display: flex; justify-content: space-between; align-items: center;
+}
+#players li:hover { background: #eee; }
+#players li.selected { background: #e0deff; }
+.dot { width: 9px; height: 9px; background: #22c55e; border-radius: 50%; display: inline-block; margin-left: 8px; }
+.badge { background: #ef4444; color: #fff; border-radius: 10px; padding: 1px 8px; font-size: 12px; }
+
+.chat { flex: 1; display: flex; flex-direction: column; }
+.chat-empty { margin: auto; color: #888; font-size: 18px; }
+#chat-box { display: flex; flex-direction: column; height: 100%; }
+.chat-header { padding: 16px 20px; border-bottom: 1px solid #eee; }
+.messages { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 8px; }
+.msg { max-width: 70%; padding: 10px 14px; border-radius: 14px; background: #f0f0f0; align-self: flex-end; word-wrap: break-word; }
+.msg.mine { background: #4f46e5; color: #fff; align-self: flex-start; }
+.msg .time { font-size: 11px; opacity: .65; margin-top: 3px; }
+.msg-form { display: flex; gap: 10px; padding: 14px 20px; border-top: 1px solid #eee; }
+.msg-form .input { max-width: none; }
+
+@media (max-width: 700px) {
+  .lobby { flex-direction: column; height: auto; min-height: 100vh; }
+  .sidebar { width: 100%; border-left: none; border-bottom: 1px solid #eee; max-height: 40vh; }
+  #chat-box { height: 60vh; }
+  h1 { font-size: 40px; }
+  .lead { font-size: 20px; }
+}
+
+/* סטטוס, שיחה קולית, חלונות */
+.chat-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.call-btn { padding: 10px 18px; font-size: 15px; background: #16a34a; }
+.call-btn:hover { background: #15803d; }
+.call-btn:disabled { background: #9ca3af; cursor: not-allowed; }
+.small-btn { padding: 10px 14px; font-size: 14px; }
+.status { font-size: 13px; color: #888; margin-right: 6px; }
+.status.on { color: #16a34a; }
+.dot.off { background: #c4c4c4; }
+.preview { display: block; font-size: 12px; color: #888; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 190px; }
+#players li > span:first-child { min-width: 0; }
+.msg.call-log { align-self: center; background: #ecfdf5; color: #166534; font-size: 14px; }
+.call { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; z-index: 10; padding: 20px; }
+.call.hidden { display: none; }
+.call-card { background: #fff; border-radius: 20px; padding: 32px 28px; min-width: 300px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.25); }
+.avatar { width: 84px; height: 84px; border-radius: 50%; background: #4f46e5; color: #fff; font-size: 36px; font-weight: bold; display: grid; place-items: center; }
+.call-name { font-size: 22px; font-weight: bold; }
+.call-state { color: #666; min-height: 1.3em; }
+.call.ringing .avatar { animation: pulse 1.2s infinite; }
+@keyframes pulse { 0%{box-shadow:0 0 0 0 rgba(79,70,229,.5)} 100%{box-shadow:0 0 0 22px rgba(79,70,229,0)} }
+.accept { background: #16a34a; } .accept:hover { background: #15803d; }
+.hangup { background: #dc2626; } .hangup:hover { background: #b91c1c; }
+.btn.secondary.muted-on { background: #fde68a; }
+@media (prefers-reduced-motion: reduce) { .call.ringing .avatar { animation: none; } }
+
+/* התחברות */
+.login-form { display: flex; flex-direction: column; gap: 12px; width: 100%; max-width: 420px; align-items: stretch; }
+.login-form .input { max-width: none; }
+.topbar { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-bottom: 18px; }
+#google-area { width: 100%; max-width: 420px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+#google-area.hidden { display: none; }
+.divider { width: 100%; display: flex; align-items: center; gap: 10px; color: #888; font-size: 14px; }
+.divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: #e5e5e5; }
+.hint { margin: -4px 0 0; font-size: 13px; color: #888; text-align: start; }
