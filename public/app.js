@@ -272,7 +272,9 @@ function renderPlayers() {
   const blocked = sorted.filter(p => so.blocked.includes(p.id));
   const requests = sorted.filter(p => so.incoming.includes(p.id) && !so.blocked.includes(p.id));
   const friends = sorted.filter(p => so.friends.includes(p.id) && !so.blocked.includes(p.id));
-  const others = sorted.filter(p => !so.blocked.includes(p.id) && !so.friends.includes(p.id) && !so.incoming.includes(p.id));
+  // מי שלא חבר שלי מופיע רק כשהוא מחובר (או אם יש ממנו הודעה שעוד לא קראתי, או שהשיחה איתו פתוחה עכשיו)
+  const others = sorted.filter(p => !so.blocked.includes(p.id) && !so.friends.includes(p.id) && !so.incoming.includes(p.id)
+    && (p.online || state.unread[p.id] || p.id === state.current));
   const fill = (id, list, opts) => { const ul = $(id); ul.innerHTML = ''; list.forEach(p => ul.append(playerLi(p, opts))); };
   fill('requests', requests, { request: true, noPreview: true });
   fill('friends', friends, { star: true });
