@@ -170,11 +170,10 @@ function broadcastPlayers(game) {
   }
 }
 
-// ---------- חדרי שיחה קבועים: 6 בכל משחק ----------
+// ---------- חדרי שיחה קבועים: 2 בכל משחק, עד 3 אנשים בכל חדר ----------
 const ROOMS = [
-  { n: 1, name: 'חדר 1', cap: 2 }, { n: 2, name: 'חדר 2', cap: 2 },
-  { n: 3, name: 'חדר 3', cap: 3 }, { n: 4, name: 'חדר 4', cap: 3 },
-  { n: 5, name: 'חדר 5', cap: 4 }, { n: 6, name: 'חדר 6', cap: 4 },
+  { n: 1, name: 'חדר 1', cap: 3 },
+  { n: 2, name: 'חדר 2', cap: 3 },
 ];
 const roomId = (game, n) => `room:${game}:${n}`;
 function roomsFor(game) {
