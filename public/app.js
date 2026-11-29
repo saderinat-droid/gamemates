@@ -38,7 +38,10 @@ $('btn-start').onclick = async () => {
   else showLogin();
 };
 function goGames() {
+  // חשבון בלי שם: קודם בוחרים שם לאתר
+  if (!state.account.display) return showNameScreen('first');
   $('acct-label').textContent = state.account.label;
+  $('games-name').textContent = state.account.display;
   renderGames(); show('games'); $('game-search').focus();
 }
 
@@ -85,7 +88,7 @@ async function onGoogle(resp) {
   try {
     const data = await post('google', { credential: resp.credential });
     state.session = data.session;
-    state.account = { label: data.label, google: data.google, profiles: data.profiles };
+    state.account = { label: data.label, google: data.google, display: data.display, suggest: data.suggest };
     store.set('auth', data.session);
     goGames();
   } catch (err) {
@@ -101,7 +104,7 @@ $('login-form').onsubmit = async e => {
   try {
     const data = await post(registering ? 'register' : 'login', { username: $('username').value.trim(), password: $('password').value });
     state.session = data.session;
-    state.account = { label: data.label, google: data.google, profiles: data.profiles };
+    state.account = { label: data.label, google: data.google, display: data.display, suggest: data.suggest };
     store.set('auth', data.session);
     $('password').value = '';
     goGames();
@@ -134,28 +137,55 @@ function renderGames(filter = '') {
 }
 $('game-search').oninput = e => renderGames(e.target.value);
 
+// בחירת משחק: נכנסים ישר, עם השם של האתר
 function chooseGame(name) {
   state.game = name;
-  $('chosen-game').textContent = name;
+  join(name);
+}
+
+// ---------- מסך השם באתר ----------
+// mode: 'first' = חשבון חדש בלי שם, 'rename' = החלפת שם (חוזרים למסך שהיינו בו)
+let nameMode = 'first', nameReturn = 'games';
+function showNameScreen(mode) {
+  nameMode = mode;
+  nameReturn = document.querySelector('.screen.active')?.id === 'screen-lobby' ? 'lobby' : 'games';
+  $('name-title').textContent = mode === 'first' ? 'בחר את השם שלך באתר' : 'שנה את השם שלך באתר';
+  $('name-input').value = state.account.display || state.account.suggest || '';
   $('name-error').textContent = '';
-  const prof = state.account?.profiles.find(p => p.game.toLowerCase() === name.toLowerCase());
-  $('name-input').value = prof ? prof.name : '';
+  $('btn-back').classList.toggle('hidden', mode === 'first');
   show('name');
   $('name-input').focus();
 }
-
-// ---------- מסך 3 ----------
-$('btn-back').onclick = () => show('games');
-$('name-input').onkeydown = e => { if (e.key === 'Enter') join(); };
-$('btn-join').onclick = () => join();
-
-async function join(game = state.game, name = $('name-input').value.trim()) {
-  if (!name) { $('name-error').textContent = 'צריך לכתוב שם משתמש'; return false; }
+$('btn-back').onclick = () => show(nameReturn);
+$('btn-rename').onclick = () => showNameScreen('rename');
+$('btn-rename-g').onclick = () => showNameScreen('rename');
+$('name-input').onkeydown = e => { if (e.key === 'Enter') saveName(); };
+$('btn-join').onclick = () => saveName();
+async function saveName() {
+  const name = $('name-input').value.trim();
+  if (!name) { $('name-error').textContent = 'צריך לכתוב שם'; return; }
+  $('btn-join').disabled = true;
   try {
-    const data = await post('join', { session: state.session, game, name });
-    const prof = state.account.profiles.find(p => p.game.toLowerCase() === game.toLowerCase());
-    if (prof) prof.name = data.name; else state.account.profiles.push({ game, name: data.name });
-    store.set('lastGame', { game, name: data.name });
+    const r = await post('name', { session: state.session, name });
+    state.account.display = r.display;
+    $('games-name').textContent = r.display;
+    if (nameMode === 'first' || nameReturn === 'games') goGames();
+    else { setMyName(r.display); show('lobby'); }
+  } catch (e) {
+    if (e.status === 401) { store.del('auth'); state.session = null; showLogin(); return; }
+    $('name-error').textContent = e.message;
+  } finally { $('btn-join').disabled = false; }
+}
+function setMyName(n) {
+  state.myName = n;
+  $('my-name').textContent = n;
+  if (state.current && !state.current.startsWith('g:')) $('chat-me').textContent = n;
+}
+
+async function join(game = state.game) {
+  try {
+    const data = await post('join', { session: state.session, game });
+    store.set('lastGame', { game });
     Object.assign(state, { game, me: data.id, token: data.token, myName: data.name, chats: {}, unread: {}, current: null, players: [], groups: [], social: null });
     connect();
     $('lobby-game').textContent = game;
@@ -166,8 +196,8 @@ async function join(game = state.game, name = $('name-input').value.trim()) {
     return true;
   } catch (e) {
     if (e.status === 401) { store.del('auth'); state.session = null; showLogin(); return false; }
-    $('name-error').textContent = e.message || 'שגיאה בחיבור לשרת';
-    show('name');
+    if (state.account) state.account.display = state.account.display || '';
+    alertBox(e.message || 'שגיאה בחיבור לשרת');
     return false;
   }
 }
@@ -203,6 +233,7 @@ function connect() {
   es.addEventListener('groups', e => { state.groups = JSON.parse(e.data); renderGroups(); syncGroupVoice(); updateHeader(); });
   es.addEventListener('gring', e => showGroupRing(JSON.parse(e.data)));
   es.addEventListener('rooms', e => { state.rooms = JSON.parse(e.data); renderRooms(); syncGroupVoice(); });
+  es.addEventListener('myname', e => setMyName(JSON.parse(e.data).name));
   es.addEventListener('social', e => { state.social = JSON.parse(e.data); renderPlayers(); renderGroups(); updateHeader(); });
   es.addEventListener('blockwarn', e => showBlockWarn(JSON.parse(e.data)));
   es.addEventListener('left', e => {
@@ -340,7 +371,7 @@ function renderMessages() {
   (state.chats[state.current] || []).forEach(m => {
     const d = document.createElement('div');
     d.className = 'msg' + (m.kind === 'system' ? ' system' : m.kind === 'call' ? ' call-log' : m.from === state.me ? ' mine' : '');
-    // בקבוצה: שם השולח מעל ההודעה (השם שלו במשחק)
+    // בקבוצה: שם השולח מעל ההודעה (השם שלו באתר)
     if (inGroup && m.kind === 'text' && m.from !== state.me) {
       const f = document.createElement('div');
       f.className = 'from'; f.textContent = m.fromName || '';
@@ -549,10 +580,10 @@ window.addEventListener('beforeunload', () => {
   const s = store.get('lastGame');
   if (s && await loadAccount()) {
     $('acct-label').textContent = state.account.label;
+    $('games-name').textContent = state.account.display || '';
+    if (!state.account.display) return showNameScreen('first');
     state.game = s.game;
-    $('chosen-game').textContent = s.game;
-    $('name-input').value = s.name;
-    await join(s.game, s.name);
+    await join(s.game);
   }
 })();
 
@@ -879,6 +910,8 @@ function stopRing() {
 // שיחה קבוצתית התחילה: צלצול קצר והתראה עם כפתור הצטרפות
 function showGroupRing(d) {
   if (gcall || call) return;   // כבר בשיחה
+  // אם אני כבר בתוך הקבוצה הזו, כפתור ההצטרפות כבר מול העיניים: רק צלצול קצר, בלי חלון
+  if (state.current === 'g:' + d.group) { tone(784, 0, 0.25); tone(988, 0.3, 0.35); return; }
   gringGroup = d.group;
   $('gring-name').textContent = d.fromName;
   $('gring-group').textContent = d.groupName;

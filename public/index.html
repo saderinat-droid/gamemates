@@ -29,7 +29,7 @@
     </div>
     <form id="login-form" class="login-form">
       <input id="username" class="input" type="text" placeholder="שם משתמש באתר" autocomplete="username" dir="auto" required minlength="3" maxlength="20">
-      <p class="hint" id="username-hint">לא חייב להיות השם שלך במשחק. אף שחקן אחר לא יראה אותו.</p>
+      <p class="hint" id="username-hint">רק בשביל להתחבר, אף שחקן לא יראה אותו. את השם שכולם רואים תבחר בשלב הבא.</p>
       <input id="password" class="input" type="password" placeholder="סיסמה (לפחות 6 תווים)" autocomplete="current-password" dir="ltr" required minlength="6">
       <button class="btn" id="login-submit">התחבר</button>
     </form>
@@ -41,22 +41,22 @@
 <!-- מסך 2: בחירת משחק -->
 <section id="screen-games" class="screen">
   <div class="page">
-    <div class="topbar"><span class="muted small">מחובר כ-<b id="acct-label" dir="auto"></b></span> <button class="link" id="btn-logout">התנתק</button></div>
+    <div class="topbar"><span class="muted small">השם שלך: <b id="games-name" dir="auto"></b></span> <button class="link" id="btn-rename-g">שנה שם</button> <span class="muted small">· מחובר כ-<b id="acct-label" dir="auto"></b></span> <button class="link" id="btn-logout">התנתק</button></div>
     <h2>באיזה משחק תרצה לשחק?</h2>
     <input id="game-search" class="input" placeholder="חפש משחק...">
     <div id="games-list" class="games"></div>
   </div>
 </section>
 
-<!-- מסך 3: שם משתמש במשחק -->
+<!-- מסך השם באתר: אחד לכל המשחקים -->
 <section id="screen-name" class="screen">
   <div class="center">
-    <h2>מה השם שלך ב<span id="chosen-game"></span>?</h2>
-    <input id="name-input" class="input" placeholder="שם המשתמש שלך במשחק" maxlength="40">
-    <p class="muted small">זה השם שהשחקנים האחרים יראו, כדי שיוכלו להוסיף אותך במשחק.</p>
+    <h2 id="name-title">בחר את השם שלך באתר</h2>
+    <input id="name-input" class="input" placeholder="השם שלך באתר" maxlength="20" dir="auto">
+    <p class="muted small">זה השם שכל השחקנים יראו, בכל המשחקים. אף אחד אחר לא יכול לקחת אותו.<br>אפשר להחליף אותו מתי שתרצה.</p>
     <div class="row">
       <button class="btn secondary" id="btn-back">חזרה</button>
-      <button class="btn" id="btn-join">המשך</button>
+      <button class="btn" id="btn-join">שמור</button>
     </div>
     <p class="error" id="name-error"></p>
   </div>
@@ -68,7 +68,7 @@
     <aside class="sidebar">
       <div class="me">
         <div class="game-title" id="lobby-game"></div>
-        <div>אתה: <b id="my-name"></b></div>
+        <div>אתה: <b id="my-name"></b> <button class="link" id="btn-rename">שנה שם</button></div>
         <button class="link" id="btn-change">החלף משחק</button>
       </div>
       <div id="req-sec" class="hidden">
@@ -97,7 +97,7 @@
         <div class="chat-header" id="dm-header">
           <div>
             <div>שיחה עם <b id="chat-with"></b> <span class="status" id="chat-status"></span></div>
-            <div class="muted small">שם המשתמש שלו במשחק: <b id="chat-with-2"></b> · שלך: <b id="chat-me"></b></div>
+            <div class="muted small">השם שלו באתר: <b id="chat-with-2"></b> · שלך: <b id="chat-me"></b></div>
           </div>
           <div class="row">
             <button class="btn secondary small-btn" id="btn-friend">+ הוסף לחברים</button>

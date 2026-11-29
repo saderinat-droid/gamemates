@@ -79,9 +79,21 @@ function newSession(accountId) {
   return t;
 }
 function accountInfo(a) {
-  const profiles = Object.values(db.users).filter(u => u.account === a.id).map(u => ({ game: u.game, name: u.name }));
-  // label: מה שמוצג לך (רק לך) בראש האתר. שם המשתמש באתר לא מוצג לשחקנים אחרים
-  return { label: a.username || a.email, google: !a.username, profiles };
+  // label: שם ההתחברות (רק אתה רואה אותו). display: השם שכולם רואים, אחד לכל האתר
+  // לחשבונות ישנים בלי שם: מציעים את השם שהם כבר השתמשו בו במשחק
+  const suggest = a.display ? '' : (Object.values(db.users).filter(u => u.account === a.id).map(u => u.name)
+    .find(n => !findDisplay(n) && !(a.username && n.toLowerCase() === a.username.toLowerCase())) || '');
+  return { label: a.username || a.email, google: !a.username, display: a.display || '', suggest };
+}
+// שם לאתר: אחד לכל חשבון, ואף אחד אחר לא יכול לקחת אותו
+const findDisplay = name => Object.values(db.accounts).find(a => a.display && a.display.toLowerCase() === name.toLowerCase());
+function checkDisplay(a, raw) {
+  const n = String(raw || '').trim();
+  if (!/^[\p{L}\p{N}_.\- ]{2,20}$/u.test(n) || n !== n.replace(/\s{2,}/g, ' ')) return { error: 'השם צריך להיות 2-20 תווים: אותיות, מספרים, רווח, _ . או -' };
+  if (a.username && n.toLowerCase() === a.username.toLowerCase()) return { error: 'השם לא יכול להיות זהה לשם ההתחברות שלך. ככה אף אחד לא יודע איך אתה מתחבר.' };
+  const t = findDisplay(n);
+  if (t && t.id !== a.id) return { error: 'השם הזה כבר תפוס. בחר שם אחר.' };
+  return { name: n };
 }
 // הגבלת ניסיונות התחברות שגויים
 const fails = new Map();
@@ -322,18 +334,14 @@ const server = http.createServer(async (req, res) => {
 
     // כניסה למשחק: השם שלך במשחק שייך לחשבון שלך
     if (req.method === 'POST' && url.pathname === '/api/join') {
-      const { session, game, name } = await readBody(req);
+      const { session, game } = await readBody(req);
       const a = accountOf(session);
       if (!a) return json(res, 401, { error: 'צריך להתחבר מחדש' });
       const g = String(game || '').trim().slice(0, 60);
-      const n = String(name || '').trim().slice(0, 40);
-      if (!g || !n) return json(res, 400, { error: 'חסר משחק או שם' });
-      if (a.username && n.toLowerCase() === a.username.toLowerCase()) {
-        return json(res, 400, { error: 'השם במשחק לא יכול להיות זהה לשם המשתמש שלך באתר. בחר שם אחר.' });
-      }
-      const taken = findUser(g, n);
-      if (taken && taken.account !== a.id) return json(res, 409, { error: 'השם הזה כבר תפוס במשחק הזה. בחר שם אחר.' });
-      // לכל חשבון יש פרופיל אחד בכל משחק. אם שינית שם, השיחות נשארות איתך
+      if (!g) return json(res, 400, { error: 'חסר משחק' });
+      if (!a.display) return json(res, 400, { error: 'צריך לבחור שם קודם', needName: true });
+      const n = a.display;
+      // לכל חשבון יש פרופיל אחד בכל משחק (בשביל חברים, קבוצות והודעות), תמיד עם השם של האתר
       let u = Object.values(db.users).find(x => x.account === a.id && x.game.toLowerCase() === g.toLowerCase());
       if (u) { u.name = n; }
       else {
@@ -343,6 +351,22 @@ const server = http.createServer(async (req, res) => {
       save();
       broadcastPlayers(u.game);
       return json(res, 200, { id: u.id, token: u.token, name: u.name, game: u.game });
+    }
+
+    // בחירה או החלפה של השם באתר
+    if (req.method === 'POST' && url.pathname === '/api/name') {
+      const { session, name } = await readBody(req);
+      const a = accountOf(session);
+      if (!a) return json(res, 401, { error: 'צריך להתחבר מחדש' });
+      const r = checkDisplay(a, name);
+      if (r.error) return json(res, 400, { error: r.error });
+      a.display = r.name;
+      // השם מתעדכן בכל המשחקים, ומי שמחובר רואה את זה מיד
+      const games = new Set();
+      for (const u of Object.values(db.users)) if (u.account === a.id) { u.name = r.name; games.add(u.game); send(u.id, 'myname', { name: r.name }); }
+      save();
+      for (const g of games) broadcastPlayers(g);
+      return json(res, 200, { display: r.name });
     }
 
     // ערוץ אירועים בזמן אמת
