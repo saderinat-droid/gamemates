@@ -91,6 +91,28 @@ body:has(#s4.on) .note{display:none}
 .lform .input{max-width:none}
 .topbar{display:flex;justify-content:flex-end;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}
 .st{font-size:13px;margin-inline-start:6px}
+.shead{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.shead .btn{min-height:36px;padding:0 14px;font-size:14px}
+#groups{list-style:none;padding:0;margin:0 0 12px}
+#groups li{padding:10px 12px;border-radius:10px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:44px}
+#groups li:hover{background:var(--line)}#groups li.sel{background:var(--acc2)}
+#groups li>span:first-child{min-width:0}
+.gi{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:8px;background:var(--acc);color:#fff;font-size:13px;font-weight:700;margin-inline-end:8px;vertical-align:middle}
+.gi.open{background:#0d9488}
+.tag{font-size:12px;background:var(--acc2);color:var(--acc);border-radius:6px;padding:2px 8px;margin-inline-start:6px;white-space:nowrap}
+.tag.open{background:light-dark(#e6fffa,#0f2e2b);color:#0d9488}
+.joinbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 20px;border-top:1px solid var(--line);background:var(--soft)}
+.m.sys{align-self:center;background:none;border:0;color:var(--muted);font-size:13px;padding:2px}
+.m .fr{font-size:12px;font-weight:700;color:var(--acc);margin-bottom:2px}
+.gform{width:min(440px,100%);align-items:stretch;text-align:start}
+.gform .input{max-width:none}
+.opts{display:flex;flex-direction:column;gap:8px}
+.opts label{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border:1px solid var(--line);border-radius:10px;padding:10px 12px;cursor:pointer}
+.opts label .muted{width:100%;padding-inline-start:26px;font-size:13px}
+.ppl{max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:2px}
+.ppl label{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;cursor:pointer;min-height:40px}
+.ppl label:hover{background:var(--soft)}
+.gform .row{justify-content:flex-end}
 .hint{margin:-4px 0 0;font-size:13px;color:var(--muted);text-align:start}
 .gbtn{display:flex;align-items:center;justify-content:center;gap:10px;min-height:48px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);font:500 16px Rubik,Arial,sans-serif;cursor:pointer}
 .gbtn:hover{background:var(--soft)}.gbtn:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
@@ -160,14 +182,29 @@ body:has(#s4.on) .note{display:none}
         <button class="link" id="change">החלף משחק</button>
         <div class="saved">ההודעות נשמרות. גם אם יצאת וחזרת, הן יחכו לך כאן.</div>
       </div>
+      <div class="shead"><h3>קבוצות וחדרים</h3><button class="btn" id="newg">+ חדש</button></div>
+      <ul id="groups"></ul>
+      <p class="muted small" id="nog">עדיין אין קבוצות. לחץ "+ חדש" כדי לפתוח קבוצה פרטית או חדר פתוח.</p>
       <h3>שחקנים (<span id="pcount">0</span> מחוברים)</h3>
       <ul id="players"></ul>
       <p class="muted small" id="nobody">עדיין אין כאן אף אחד אחר. כשמישהו אמיתי ייכנס למשחק הזה הוא יופיע כאן.<br><br>כדי לנסות: פתח את הדף בלשונית נוספת, הירשם עם שם משתמש אחר ובחר אותו משחק.</p>
     </aside>
     <main class="chat">
-      <div id="empty" class="empty">בחר שחקן מהרשימה כדי לפתוח איתו שיחה</div>
+      <div id="empty" class="empty">בחר שחקן או קבוצה מהרשימה כדי לפתוח שיחה</div>
       <div id="box" class="hidden">
-        <div class="ch">
+        <div class="ch hidden" id="gch">
+          <div>
+            <button class="link back-mobile" id="backlist2">→ לרשימה</button>
+            <div><b id="gname2"></b><span class="tag" id="gtype"></span></div>
+            <div class="muted small" id="gmem"></div>
+          </div>
+          <div class="row" id="gbtns">
+            <button class="btn callb" id="gvoice">התחל שיחה קולית</button>
+            <button class="btn sec sb" id="gadd">+ הוסף אנשים</button>
+            <button class="btn sec sb" id="gleave">צא</button>
+          </div>
+        </div>
+        <div class="ch" id="dmch">
           <div>
             <button class="link back-mobile" id="backlist">→ לרשימה</button>
             <div>שיחה עם <b id="with"></b> <span class="st" id="st"></span></div>
@@ -179,6 +216,7 @@ body:has(#s4.on) .note{display:none}
           </div>
         </div>
         <div id="msgs" class="msgs"></div>
+        <div class="joinbar hidden" id="joinbar"><span>זה חדר פתוח. הצטרף כדי לראות את ההודעות ולדבר עם כולם.</span><button class="btn" id="gjoin">הצטרף לחדר</button></div>
         <form class="f" id="form">
           <input id="msg" class="input" placeholder="כתוב הודעה..." autocomplete="off" aria-label="הודעה">
           <button class="btn">שלח</button>
@@ -193,6 +231,20 @@ body:has(#s4.on) .note{display:none}
     <div id="cft"></div>
     <div class="row"><button class="btn sec" id="cfn">ביטול</button><button class="btn no" id="cfy">מחק</button></div>
   </div>
+</div>
+<div id="gm" class="ov hidden" role="dialog" aria-modal="true">
+  <form class="card gform" id="gform">
+    <div class="cn" id="gmt">קבוצה או חדר חדש</div>
+    <div id="gmc" class="opts">
+      <input id="gmn" class="input" placeholder="שם, למשל: הקבוצה של שישי בערב" maxlength="40" aria-label="שם">
+      <label><input type="radio" name="gt" value="p" checked> <b>קבוצה פרטית</b><span class="muted">רק מי שמוסיפים רואה אותה</span></label>
+      <label><input type="radio" name="gt" value="o"> <b>חדר פתוח</b><span class="muted">כל מי שמשחק במשחק הזה יכול להצטרף</span></label>
+    </div>
+    <div class="muted small" id="gmpt">אפשר כבר להוסיף אנשים (לא חובה):</div>
+    <div class="ppl" id="gmp"></div>
+    <p class="err" id="gme"></p>
+    <div class="row"><button type="button" class="btn sec" id="gmx">ביטול</button><button class="btn" id="gmok">צור</button></div>
+  </form>
 </div>
 <div id="info" class="ov hidden" role="dialog" aria-modal="true">
   <div class="card">
@@ -213,7 +265,7 @@ const show=n=>{document.querySelectorAll('.screen').forEach(s=>s.classList.remov
 const mem={};
 const LS={get(k){try{return JSON.parse(localStorage.getItem(k))}catch{return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
 const TAB={get(k){try{return JSON.parse(sessionStorage.getItem(k))}catch{return mem[k]??null}},set(k,v){try{sessionStorage.setItem(k,JSON.stringify(v))}catch{mem[k]=v}},del(k){try{sessionStorage.removeItem(k)}catch{delete mem[k]}}};
-const DB=()=>LS.get('gmd:db')||{accounts:{},users:{},messages:[]};
+const DB=()=>{const d=LS.get('gmd:db')||{accounts:{},users:{},messages:[]};d.groups||={};return d};
 let bc=null;try{bc=new BroadcastChannel('gmd')}catch{}
 function saveDB(d){LS.set('gmd:db',d);bc&&bc.postMessage('x');refresh()}
 const uid=()=>Math.random().toString(36).slice(2)+Date.now().toString(36);
@@ -275,11 +327,11 @@ function join(name=$('name').value.trim()){
 }
 
 const readKey=o=>'gmd:read:'+S.uid+':'+o;
-function chatWith(o,d=DB()){return d.messages.filter(m=>(m.from===S.uid&&m.to===o)||(m.from===o&&m.to===S.uid))}
+function chatWith(o,d=DB()){if(o.startsWith('g:')){const gid=o.slice(2);return d.messages.filter(m=>m.group===gid)}return d.messages.filter(m=>!m.group&&((m.from===S.uid&&m.to===o)||(m.from===o&&m.to===S.uid)))}
 function players(d){
   const ids=new Set();
   for(const u of Object.values(d.users))if(u.game===S.game&&u.id!==S.uid&&isOn(u.id))ids.add(u.id);
-  for(const m of d.messages){if(m.from===S.uid)ids.add(m.to);if(m.to===S.uid)ids.add(m.from)}
+  for(const m of d.messages){if(m.group)continue;if(m.from===S.uid)ids.add(m.to);if(m.to===S.uid)ids.add(m.from)}
   return [...ids].map(id=>d.users[id]).filter(Boolean).map(u=>({...u,on:isOn(u.id)}));
 }
 let lastSig='';
@@ -289,12 +341,30 @@ function refresh(){
   const rows=list.map(p=>{const c=chatWith(p.id,d),l=c[c.length-1];
     const unread=p.id===S.cur?0:c.filter(m=>m.from===p.id&&m.ts>(LS.get(readKey(p.id))||0)).length;
     return {...p,l,unread}}).sort((a,b)=>(b.on-a.on)||((b.l?.ts||0)-(a.l?.ts||0)));
-  const sig=JSON.stringify([rows.map(r=>[r.id,r.on,r.l?.ts,r.unread,r.name]),S.cur,S.cur&&chatWith(S.cur,d).length]);
+  const gs=Object.values(d.groups).filter(g=>g.game===S.game&&(g.open||g.members.includes(S.uid))).map(g=>{
+    const c=chatWith('g:'+g.id,d),l=c[c.length-1],mem=g.members.includes(S.uid);
+    const unread=!mem||'g:'+g.id===S.cur?0:c.filter(m=>m.from!==S.uid&&!m.sys&&m.ts>(LS.get(readKey('g:'+g.id))||0)).length;
+    return {...g,l,mem,unread,on:g.members.filter(isOn).length}}).sort((a,b)=>(b.mem-a.mem)||((b.l?.ts||0)-(a.l?.ts||0)));
+  const sig=JSON.stringify([rows.map(r=>[r.id,r.on,r.l?.ts,r.unread,r.name]),gs.map(g=>[g.id,g.l?.ts,g.unread,g.on,g.members.length,g.mem]),S.cur,S.cur&&chatWith(S.cur,d).length]);
   if(sig===lastSig)return;lastSig=sig;
+  $('nog').classList.toggle('hidden',gs.length>0);
+  $('groups').innerHTML=gs.map(g=>{const pv=!g.mem?'חדר פתוח · לחץ כדי להצטרף':g.l?(g.l.sys?g.l.text:(g.l.from===S.uid?'אתה':(d.users[g.l.from]?.name||''))+': '+g.l.text):g.members.length+' חברים';
+    return `<li tabindex="0" data-id="${esc(g.id)}" class="${'g:'+g.id===S.cur?'sel':''}"><span><span class="gi ${g.open?'open':''}">${g.open?'#':'G'}</span>${esc(g.name)}<span class="pv">${esc(pv)}</span></span>${g.unread?`<span class="badge">${g.unread}</span>`:g.mem?`<span class="muted small">${g.on}/${g.members.length}</span>`:''}</li>`}).join('');
   $('pcount').textContent=rows.filter(r=>r.on).length;
   $('nobody').classList.toggle('hidden',rows.length>0);
   $('players').innerHTML=rows.map(p=>`<li tabindex="0" data-id="${esc(p.id)}" class="${p.id===S.cur?'sel':''}"><span><span class="dot" style="${p.on?'':'background:#b8b8c0'}"></span>${esc(p.name)}${p.l?`<span class="pv">${p.l.from===S.uid?'אתה: ':''}${esc(p.l.text)}</span>`:''}</span>${p.unread?`<span class="badge">${p.unread}</span>`:''}</li>`).join('');
-  if(S.cur){
+  if(S.cur&&S.cur.startsWith('g:')){
+    const g=d.groups[S.cur.slice(2)];
+    if(!g||!(g.open||g.members.includes(S.uid))){closeChat();return}
+    const mem=g.members.includes(S.uid);
+    $('gname2').textContent=g.name;$('gtype').textContent=g.open?'חדר פתוח':'קבוצה פרטית';$('gtype').className='tag'+(g.open?' open':'');
+    $('gmem').textContent=g.members.length+' חברים: '+g.members.map(id=>(id===S.uid?'אתה':d.users[id]?.name||'')+(isOn(id)?' ●':'')).join(', ');
+    $('gbtns').classList.toggle('hidden',!mem);$('joinbar').classList.toggle('hidden',mem);
+    $('form').classList.toggle('hidden',!mem);$('msgs').classList.toggle('hidden',!mem);
+    const c=chatWith(S.cur,d);if(mem&&c.length)LS.set(readKey(S.cur),c[c.length-1].ts);
+    renderMsgs(mem?c:[]);
+  }
+  else if(S.cur){
     const p=rows.find(r=>r.id===S.cur)||{...d.users[S.cur],on:isOn(S.cur)};
     $('st').textContent=p.on?'● מחובר':'● לא מחובר';$('st').style.color=p.on?'#16a34a':'var(--muted)';
     $('msg').placeholder=p.on?'כתוב הודעה...':'הוא לא מחובר. ההודעה תחכה לו';
@@ -305,23 +375,29 @@ function refresh(){
 $('players').onclick=e=>{const li=e.target.closest('li');if(li)openChat(li.dataset.id)};
 $('players').onkeydown=e=>{const li=e.target.closest('li');if(li&&e.key==='Enter')openChat(li.dataset.id)};
 $('backlist').onclick=()=>{$('lobby').classList.remove('chatting')};
+function chatMode(m){$('dmch').classList.toggle('hidden',m!=='dm');$('gch').classList.toggle('hidden',m!=='g');if(m==='dm'){$('joinbar').classList.add('hidden');$('form').classList.remove('hidden');$('msgs').classList.remove('hidden')}}
+function closeChat(){S.cur=null;$('box').classList.add('hidden');$('empty').classList.remove('hidden');$('lobby').classList.remove('chatting');lastSig='';refresh()}
 function openChat(id){
   const u=DB().users[id];if(!u)return;
-  S.cur=id;$('with').textContent=u.name;$('with2').textContent=u.name;$('me2').textContent=$('myname').textContent;
+  chatMode('dm');S.cur=id;$('with').textContent=u.name;$('with2').textContent=u.name;$('me2').textContent=$('myname').textContent;
   $('empty').classList.add('hidden');$('box').classList.remove('hidden');$('lobby').classList.add('chatting');
   lastSig='';refresh();$('msg').focus();
 }
 const fmt=ts=>{const d=new Date(ts),n=new Date(),hm=d.toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'});return d.toDateString()===n.toDateString()?hm:d.toLocaleDateString('he-IL')+' '+hm};
 function renderMsgs(c){
   const b=$('msgs');
-  b.innerHTML=c.map(m=>`<div class="m ${m.from===S.uid?'mine':''}">${esc(m.text)}<div class="t">${fmt(m.ts)}</div></div>`).join('');
+  const grp=S.cur&&S.cur.startsWith('g:'),us=DB().users;
+  b.innerHTML=c.map(m=>m.sys?`<div class="m sys">${esc(m.text)}</div>`:`<div class="m ${m.from===S.uid?'mine':''}">${grp&&m.from!==S.uid?`<div class="fr">${esc(us[m.from]?.name||'')}</div>`:''}${esc(m.text)}<div class="t">${fmt(m.ts)}</div></div>`).join('');
   b.scrollTop=b.scrollHeight;
 }
 $('form').onsubmit=e=>{
   e.preventDefault();
   const t=$('msg').value.trim();if(!t||!S.cur)return;
   $('msg').value='';
-  const d=DB();d.messages.push({from:S.uid,to:S.cur,text:t.slice(0,1000),ts:Date.now()});saveDB(d);
+  const d=DB();
+  if(S.cur.startsWith('g:'))d.messages.push({from:S.uid,group:S.cur.slice(2),text:t.slice(0,1000),ts:Date.now()});
+  else d.messages.push({from:S.uid,to:S.cur,text:t.slice(0,1000),ts:Date.now()});
+  saveDB(d);
 };
 function info(t,b){$('infot').textContent=t;$('infob').textContent=b;$('info').classList.remove('hidden');$('infook').focus()}
 $('callbtn').onclick=()=>info('שיחה קולית','באתר האמיתי הכפתור הזה פותח שיחה קולית אמיתית עם השחקן. בעמוד ההדמיה הדפדפן חוסם את המיקרופון, ולכן כאן אי אפשר לנסות אותה.');
@@ -330,6 +406,44 @@ $('infook').onclick=()=>$('info').classList.add('hidden');
 $('clear').onclick=()=>{$('cft').textContent=`למחוק את כל השיחה עם ${$('with').textContent}? היא תימחק גם אצלו.`;$('cf').classList.remove('hidden');$('cfy').focus()};
 $('cfn').onclick=()=>$('cf').classList.add('hidden');
 $('cfy').onclick=()=>{$('cf').classList.add('hidden');const d=DB(),o=S.cur;d.messages=d.messages.filter(m=>!((m.from===S.uid&&m.to===o)||(m.from===o&&m.to===S.uid)));saveDB(d)};
+// ----- קבוצות וחדרים -----
+const myName=()=>$('myname').textContent;
+function sys(d,gid,text){d.messages.push({from:S.uid,group:gid,text,sys:true,ts:Date.now()})}
+$('groups').onclick=e=>{const li=e.target.closest('li');if(li)openGroup(li.dataset.id)};
+$('groups').onkeydown=e=>{const li=e.target.closest('li');if(li&&e.key==='Enter')openGroup(li.dataset.id)};
+$('backlist2').onclick=()=>{$('lobby').classList.remove('chatting')};
+function openGroup(gid){S.cur='g:'+gid;chatMode('g');$('empty').classList.add('hidden');$('box').classList.remove('hidden');$('lobby').classList.add('chatting');lastSig='';refresh();if(!$('form').classList.contains('hidden'))$('msg').focus()}
+let gmMode='new';
+function picker(ex){const d=DB(),list=players(d).filter(p=>!ex.includes(p.id)).sort((a,b)=>b.on-a.on);
+  $('gmp').innerHTML=list.length?list.map(p=>`<label><input type="checkbox" value="${esc(p.id)}"> <span class="dot" style="${p.on?'':'background:#b8b8c0'}"></span>${esc(p.name)}</label>`).join(''):'<p class="muted small">אין עדיין שחקנים להוסיף. כשמישהו ייכנס למשחק הזה הוא יופיע כאן.</p>'}
+$('newg').onclick=()=>{gmMode='new';$('gmt').textContent='קבוצה או חדר חדש';$('gmc').classList.remove('hidden');$('gmn').value='';$('gmok').textContent='צור';$('gmpt').textContent='אפשר כבר להוסיף אנשים (לא חובה):';$('gme').textContent='';picker([]);$('gm').classList.remove('hidden');$('gmn').focus()};
+$('gadd').onclick=()=>{const g=DB().groups[S.cur.slice(2)];gmMode='add';$('gmt').textContent='הוסף אנשים ל'+g.name;$('gmc').classList.add('hidden');$('gmok').textContent='הוסף';$('gmpt').textContent='בחר אנשים:';$('gme').textContent='';picker(g.members);$('gm').classList.remove('hidden')};
+$('gmx').onclick=()=>$('gm').classList.add('hidden');
+$('gform').onsubmit=e=>{
+  e.preventDefault();
+  const sel=[...$('gmp').querySelectorAll('input:checked')].map(i=>i.value),d=DB();
+  if(gmMode==='new'){
+    const name=$('gmn').value.trim();if(!name){$('gme').textContent='צריך לתת שם';return}
+    const open=document.querySelector('input[name=gt]:checked').value==='o';
+    const g={id:uid(),game:S.game,name:name.slice(0,40),open,owner:S.uid,members:[S.uid,...sel]};
+    d.groups[g.id]=g;sys(d,g.id,`${myName()} פתח את ${open?'החדר':'הקבוצה'}`);saveDB(d);
+    $('gm').classList.add('hidden');document.querySelector('input[name=gt][value=p]').checked=true;openGroup(g.id);
+  }else{
+    if(!sel.length){$('gme').textContent='לא נבחרו אנשים';return}
+    const g=d.groups[S.cur.slice(2)];g.members.push(...sel.filter(id=>!g.members.includes(id)));
+    sys(d,g.id,`${myName()} הוסיף את ${sel.map(id=>d.users[id]?.name).join(', ')}`);saveDB(d);$('gm').classList.add('hidden');
+  }
+};
+$('gjoin').onclick=()=>{const d=DB(),g=d.groups[S.cur.slice(2)];if(!g||!g.open)return;if(!g.members.includes(S.uid)){g.members.push(S.uid);sys(d,g.id,`${myName()} הצטרף`)}saveDB(d);lastSig='';refresh()};
+let leaveFn=null;
+$('gleave').onclick=()=>{const g=DB().groups[S.cur.slice(2)];$('cft').textContent=`לצאת מ${g.name}? ${g.members.length===1?'אתה האחרון בה, אז היא תימחק.':'תוכל לחזור רק אם מישהו יוסיף אותך'+(g.open?' או אם תצטרף לחדר שוב.':'.')}`;$('cfy').textContent='צא';$('cf').classList.remove('hidden');
+  leaveFn=()=>{const d=DB(),g=d.groups[S.cur.slice(2)];if(!g)return;g.members=g.members.filter(x=>x!==S.uid);
+    if(!g.members.length){delete d.groups[g.id];d.messages=d.messages.filter(m=>m.group!==g.id)}else sys(d,g.id,`${myName()} יצא`);
+    closeChat();saveDB(d)}};
+$('cfy').addEventListener('click',e=>{if(leaveFn){e.stopImmediatePropagation();$('cf').classList.add('hidden');$('cfy').textContent='מחק';const f=leaveFn;leaveFn=null;f()}},true);
+$('cfn').addEventListener('click',()=>{leaveFn=null;$('cfy').textContent='מחק'});
+$('gvoice').onclick=()=>info('שיחה קולית בקבוצה','באתר האמיתי כל מי שבקבוצה יכול להצטרף לשיחה הקולית, וכולם שומעים את כולם (עד 8 אנשים). בפס הירוק רואים מי נמצא בשיחה, ויש כפתור השתקה. בעמוד ההדמיה הדפדפן חוסם את המיקרופון, ולכן כאן אי אפשר לנסות אותה.');
+
 $('change').onclick=()=>{const p=LS.get('gmd:online')||{};delete p[S.uid];LS.set('gmd:online',p);S.uid=null;TAB.del('gmd:game');goGames()};
 
 bc&&(bc.onmessage=refresh);
