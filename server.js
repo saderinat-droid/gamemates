@@ -19,8 +19,9 @@ const DATABASE_URL = process.env.DATABASE_URL || '';
 //           או { id, googleId, email, created }            - חשבון Google
 // sessions: { token: accountId }                         - התחברויות פעילות
 // users: { id: { id, token, account, game, name, created } } - השם של החשבון בכל משחק
-// messages: [ { id, from, to, text, time, kind } ]  kind: 'text' | 'call'
-let db = { accounts: {}, sessions: {}, users: {}, messages: [] };
+// groups: { id: { id, game, name, open, owner, members:[userId], created } }  open=true: חדר פתוח, false: קבוצה פרטית
+// messages: [ { id, from, to, text, time, kind } ] או הודעה בקבוצה: { id, from, group, text, time, kind }  kind: 'text' | 'call' | 'system'
+let db = { accounts: {}, sessions: {}, users: {}, groups: {}, messages: [] };
 let pool = null;
 
 async function loadData() {
@@ -122,6 +123,7 @@ function playersFor(user) {
   const ids = new Set();
   for (const id of online.keys()) if (db.users[id]?.game === user.game) ids.add(id);
   for (const m of db.messages) {
+    if (m.group) continue;
     if (m.from === user.id) ids.add(m.to);
     if (m.to === user.id) ids.add(m.from);
   }
@@ -132,8 +134,36 @@ function playersFor(user) {
 function broadcastPlayers(game) {
   for (const id of online.keys()) {
     const u = db.users[id];
-    if (u && u.game === game) send(id, 'players', playersFor(u));
+    if (u && u.game === game) { send(id, 'players', playersFor(u)); send(id, 'groups', groupsFor(u)); }
   }
+}
+
+// ---------- קבוצות וחדרים ----------
+const voice = new Map(); // groupId -> Set(userId): מי נמצא עכשיו בשיחה הקולית של הקבוצה
+const isMember = (g, uid) => g && g.members.includes(uid);
+function groupView(g, uid) {
+  return {
+    id: g.id, name: g.name, open: g.open, owner: g.owner === uid, member: isMember(g, uid),
+    members: g.members.map(id => db.users[id]).filter(Boolean).map(publicUser),
+    voice: [...(voice.get(g.id) || [])],
+  };
+}
+// הקבוצות שאני חבר בהן + כל החדרים הפתוחים של המשחק שלי
+function groupsFor(u) {
+  return Object.values(db.groups).filter(g => g.game === u.game && (g.open || isMember(g, u.id))).map(g => groupView(g, u.id));
+}
+function addGroupMessage(g, from, text, kind = 'text') {
+  const m = { id: crypto.randomUUID(), from, fromName: db.users[from]?.name || '', group: g.id, text, time: Date.now(), kind };
+  db.messages.push(m);
+  save();
+  for (const id of g.members) send(id, 'message', m);
+  return m;
+}
+function leaveVoice(gid, uid) {
+  const set = voice.get(gid);
+  if (!set || !set.delete(uid)) return false;
+  if (!set.size) voice.delete(gid);
+  return true;
 }
 
 function auth(id, token) {
@@ -276,7 +306,8 @@ const server = http.createServer(async (req, res) => {
       if (!online.has(u.id)) online.set(u.id, new Set());
       online.get(u.id).add(res);
       // היסטוריית השיחות של המשתמש
-      const history = db.messages.filter(m => m.from === u.id || m.to === u.id);
+      const myGroups = new Set(Object.values(db.groups).filter(g => isMember(g, u.id)).map(g => g.id));
+      const history = db.messages.filter(m => m.group ? myGroups.has(m.group) : (m.from === u.id || m.to === u.id));
       res.write(`event: history\ndata: ${JSON.stringify(history)}\n\n`);
       broadcastPlayers(u.game);
       const ping = setInterval(() => res.write(': ping\n\n'), 25000);
@@ -284,6 +315,8 @@ const server = http.createServer(async (req, res) => {
         clearInterval(ping);
         const set = online.get(u.id);
         if (set) { set.delete(res); if (!set.size) online.delete(u.id); }
+        // מי שהתנתק יוצא מכל השיחות הקוליות הקבוצתיות
+        if (!online.has(u.id)) for (const gid of [...voice.keys()]) leaveVoice(gid, u.id);
         broadcastPlayers(u.game);
       });
       return;
@@ -291,9 +324,15 @@ const server = http.createServer(async (req, res) => {
 
     // הודעת טקסט (נשמרת, ונמסרת גם אם הצד השני לא מחובר עכשיו)
     if (req.method === 'POST' && url.pathname === '/api/message') {
-      const { id, token, to, text } = await readBody(req);
+      const { id, token, to, group, text } = await readBody(req);
       const u = auth(id, token);
       const t = String(text || '').trim().slice(0, 1000);
+      if (group) {
+        const g = db.groups[group];
+        if (!u || !t || !isMember(g, u.id)) return json(res, 400, { error: 'לא ניתן לשלוח' });
+        addGroupMessage(g, u.id, t);
+        return json(res, 200, { ok: true });
+      }
       if (!u || !db.users[to] || !t || to === u.id) return json(res, 400, { error: 'לא ניתן לשלוח' });
       addMessage(u.id, to, t);
       return json(res, 200, { ok: true });
@@ -304,9 +343,103 @@ const server = http.createServer(async (req, res) => {
       const { id, token, to, type, data } = await readBody(req);
       const u = auth(id, token);
       if (!u || !db.users[to]) return json(res, 400, { error: 'לא ניתן' });
+      if (type.startsWith('g-')) {
+        // שיחה קולית בקבוצה: מותר רק בין שני אנשים שנמצאים כרגע באותה שיחה קבוצתית
+        if (!['g-offer', 'g-answer', 'g-ice'].includes(type)) return json(res, 400, { error: 'סוג לא מוכר' });
+        const set = voice.get(data?.group);
+        if (!set || !set.has(u.id) || !set.has(to)) return json(res, 400, { error: 'לא בשיחה' });
+        const delivered = send(to, 'signal', { from: u.id, fromName: u.name, type, data });
+        return json(res, 200, { ok: true, delivered });
+      }
       if (!['offer', 'answer', 'ice', 'hangup', 'reject', 'busy'].includes(type)) return json(res, 400, { error: 'סוג לא מוכר' });
       const delivered = send(to, 'signal', { from: u.id, fromName: u.name, type, data });
       return json(res, 200, { ok: true, delivered });
+    }
+
+    // ---------- קבוצות וחדרים ----------
+    if (req.method === 'POST' && url.pathname.startsWith('/api/group/')) {
+      const body = await readBody(req);
+      const u = auth(body.id, body.token);
+      if (!u) return json(res, 401, { error: 'צריך להתחבר מחדש' });
+      const action = url.pathname.slice('/api/group/'.length);
+      const sameGame = uid => db.users[uid] && db.users[uid].game === u.game && uid !== u.id;
+
+      // יצירת קבוצה פרטית או חדר פתוח
+      if (action === 'create') {
+        const name = String(body.name || '').trim().slice(0, 40);
+        if (!name) return json(res, 400, { error: 'צריך לתת שם' });
+        if (Object.values(db.groups).filter(g => g.owner === u.id).length >= 30) return json(res, 400, { error: 'יותר מדי קבוצות' });
+        const add = [...new Set(Array.isArray(body.members) ? body.members : [])].filter(sameGame).slice(0, 49);
+        const g = { id: crypto.randomUUID(), game: u.game, name, open: !!body.open, owner: u.id, members: [u.id, ...add], created: Date.now() };
+        db.groups[g.id] = g;
+        addGroupMessage(g, u.id, `${u.name} פתח את ${g.open ? 'החדר' : 'הקבוצה'}`, 'system');
+        broadcastPlayers(u.game);
+        return json(res, 200, { group: g.id });
+      }
+
+      const g = db.groups[body.group];
+      if (!g || g.game !== u.game) return json(res, 404, { error: 'הקבוצה לא נמצאה' });
+
+      // הצטרפות לחדר פתוח
+      if (action === 'join') {
+        if (!g.open) return json(res, 403, { error: 'זו קבוצה פרטית. רק חבר בה יכול להוסיף אותך.' });
+        if (!isMember(g, u.id)) {
+          if (g.members.length >= 50) return json(res, 400, { error: 'החדר מלא' });
+          g.members.push(u.id);
+          addGroupMessage(g, u.id, `${u.name} הצטרף`, 'system');
+          broadcastPlayers(u.game);
+          send(u.id, 'history', db.messages.filter(m => m.group ? isMember(db.groups[m.group], u.id) : (m.from === u.id || m.to === u.id)));
+        }
+        return json(res, 200, { ok: true });
+      }
+
+      if (!isMember(g, u.id)) return json(res, 403, { error: 'אתה לא חבר בקבוצה הזו' });
+
+      // הוספת אנשים (כל חבר יכול להוסיף)
+      if (action === 'add') {
+        const add = [...new Set(Array.isArray(body.members) ? body.members : [])].filter(id => sameGame(id) && !isMember(g, id));
+        if (!add.length) return json(res, 400, { error: 'לא נבחרו אנשים' });
+        if (g.members.length + add.length > 50) return json(res, 400, { error: 'אפשר עד 50 אנשים בקבוצה' });
+        g.members.push(...add);
+        addGroupMessage(g, u.id, `${u.name} הוסיף את ${add.map(id => db.users[id].name).join(', ')}`, 'system');
+        broadcastPlayers(u.game);
+        for (const id of add) send(id, 'history', db.messages.filter(m => m.group ? isMember(db.groups[m.group], id) : (m.from === id || m.to === id)));
+        return json(res, 200, { ok: true });
+      }
+
+      // יציאה מהקבוצה. קבוצה שנשארה ריקה נמחקת עם ההודעות שלה
+      if (action === 'leave') {
+        leaveVoice(g.id, u.id);
+        g.members = g.members.filter(id => id !== u.id);
+        if (!g.members.length) {
+          delete db.groups[g.id];
+          db.messages = db.messages.filter(m => m.group !== g.id);
+          save();
+        } else {
+          if (g.owner === u.id) g.owner = g.members[0];
+          addGroupMessage(g, u.id, `${u.name} יצא`, 'system');
+        }
+        send(u.id, 'left', { group: g.id });
+        broadcastPlayers(u.game);
+        return json(res, 200, { ok: true });
+      }
+
+      // כניסה ויציאה מהשיחה הקולית של הקבוצה
+      if (action === 'voice') {
+        if (body.join) {
+          if (!voice.has(g.id)) voice.set(g.id, new Set());
+          const set = voice.get(g.id);
+          if (set.size >= 8) return json(res, 400, { error: 'בשיחה הקולית יש כבר 8 אנשים' });
+          const others = [...set];
+          set.add(u.id);
+          broadcastPlayers(u.game);
+          return json(res, 200, { peers: others });   // המצטרף מתקשר לכל מי שכבר בשיחה
+        }
+        leaveVoice(g.id, u.id);
+        broadcastPlayers(u.game);
+        return json(res, 200, { ok: true });
+      }
+      return json(res, 404, { error: 'לא נמצא' });
     }
 
     // רישום שיחה קולית שהסתיימה בהיסטוריה

@@ -71,14 +71,17 @@
         <div>אתה: <b id="my-name"></b></div>
         <button class="link" id="btn-change">החלף משחק</button>
       </div>
+      <div class="sec-head"><h3>קבוצות וחדרים</h3><button class="btn small-btn" id="btn-new-group">+ חדש</button></div>
+      <ul id="groups"></ul>
+      <p class="muted small" id="no-groups">עדיין אין קבוצות. לחץ "+ חדש" כדי לפתוח קבוצה או חדר.</p>
       <h3>שחקנים</h3>
       <ul id="players"></ul>
       <p class="muted" id="no-players">עדיין אין כאן אף אחד אחר. השאר את הדף פתוח – כשמישהו יצטרף הוא יופיע כאן.</p>
     </aside>
     <main class="chat">
-      <div id="chat-empty" class="chat-empty">בחר שחקן מהרשימה כדי לפתוח איתו שיחה 💬</div>
+      <div id="chat-empty" class="chat-empty">בחר שחקן או קבוצה מהרשימה כדי לפתוח שיחה 💬</div>
       <div id="chat-box" class="hidden">
-        <div class="chat-header">
+        <div class="chat-header" id="dm-header">
           <div>
             <div>שיחה עם <b id="chat-with"></b> <span class="status" id="chat-status"></span></div>
             <div class="muted small">שם המשתמש שלו במשחק: <b id="chat-with-2"></b> · שלך: <b id="chat-me"></b></div>
@@ -88,7 +91,29 @@
             <button class="btn secondary small-btn" id="btn-clear" title="מחק שיחה">מחק שיחה</button>
           </div>
         </div>
+        <div class="chat-header hidden" id="group-header">
+          <div>
+            <div><b id="group-name"></b> <span class="tag" id="group-type"></span></div>
+            <div class="muted small" id="group-members"></div>
+          </div>
+          <div class="row">
+            <button class="btn call-btn" id="btn-gvoice">🎧 הצטרף לשיחה קולית</button>
+            <button class="btn secondary small-btn" id="btn-gadd">+ הוסף אנשים</button>
+            <button class="btn secondary small-btn" id="btn-gleave">צא מהקבוצה</button>
+          </div>
+        </div>
+        <div class="voice-bar hidden" id="voice-bar">
+          <span>🔊 בשיחה הקולית: <b id="voice-names"></b></span>
+          <span class="row">
+            <button class="btn secondary small-btn" id="btn-gmute">השתק</button>
+            <button class="btn hangup small-btn" id="btn-gvoice-leave">עזוב שיחה</button>
+          </span>
+        </div>
         <div id="messages" class="messages"></div>
+        <div class="join-room hidden" id="join-room">
+          <span>זה חדר פתוח. הצטרף כדי לראות את ההודעות ולדבר עם כולם.</span>
+          <button class="btn" id="btn-gjoin">הצטרף לחדר</button>
+        </div>
         <form id="msg-form" class="msg-form">
           <input id="msg-input" class="input" placeholder="כתוב הודעה..." autocomplete="off">
           <button class="btn">שלח</button>
@@ -112,6 +137,29 @@
   </div>
 </div>
 <audio id="remote-audio" autoplay></audio>
+
+<div id="group-audio" class="hidden"></div>
+
+<!-- חלון יצירת קבוצה / הוספת אנשים -->
+<div id="gmodal" class="call hidden">
+  <form class="call-card gcard" id="gform">
+    <div class="call-name" id="gm-title">קבוצה חדשה</div>
+    <div id="gm-create" class="gm-create">
+      <input id="gm-name" class="input" placeholder="שם, למשל: הקבוצה של שישי בערב" maxlength="40">
+      <div class="choice">
+        <label><input type="radio" name="gtype" value="private" checked> <b>קבוצה פרטית</b><span class="muted small">רק מי שמוסיפים רואה אותה</span></label>
+        <label><input type="radio" name="gtype" value="open"> <b>חדר פתוח</b><span class="muted small">כל מי שמשחק במשחק הזה יכול להצטרף</span></label>
+      </div>
+    </div>
+    <div class="muted small" id="gm-pick-title">בחר אנשים להוסיף:</div>
+    <div id="gm-people" class="people"></div>
+    <p class="error" id="gm-error"></p>
+    <div class="row">
+      <button type="button" class="btn secondary" id="gm-cancel">ביטול</button>
+      <button class="btn" id="gm-ok">צור</button>
+    </div>
+  </form>
+</div>
 
 <!-- חלון אישור -->
 <div id="confirm" class="call hidden">

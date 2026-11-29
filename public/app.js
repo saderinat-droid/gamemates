@@ -156,7 +156,7 @@ async function join(game = state.game, name = $('name-input').value.trim()) {
     const prof = state.account.profiles.find(p => p.game.toLowerCase() === game.toLowerCase());
     if (prof) prof.name = data.name; else state.account.profiles.push({ game, name: data.name });
     store.set('lastGame', { game, name: data.name });
-    Object.assign(state, { game, me: data.id, token: data.token, myName: data.name, chats: {}, unread: {}, current: null, players: [] });
+    Object.assign(state, { game, me: data.id, token: data.token, myName: data.name, chats: {}, unread: {}, current: null, players: [], groups: [] });
     connect();
     $('lobby-game').textContent = game;
     $('my-name').textContent = data.name;
@@ -200,17 +200,25 @@ function connect() {
     renderPlayers();
   });
   es.addEventListener('signal', e => onSignal(JSON.parse(e.data)));
+  es.addEventListener('groups', e => { state.groups = JSON.parse(e.data); renderGroups(); syncGroupVoice(); updateHeader(); });
+  es.addEventListener('left', e => {
+    const gid = JSON.parse(e.data).group;
+    delete state.chats['g:' + gid];
+    if (gcall && gcall.gid === gid) leaveGroupVoice(true);
+    if (state.current === 'g:' + gid) closeChat();
+  });
 }
 
 function addToChat(m, fromHistory) {
-  const other = m.from === state.me ? m.to : m.from;
+  const other = m.group ? 'g:' + m.group : (m.from === state.me ? m.to : m.from);
   (state.chats[other] ||= []).push(m);
   if (other === state.current) {
     store.set(readKey(other), m.time);
     if (!fromHistory) renderMessages();
-  } else if (m.from !== state.me && m.time > (store.get(readKey(other)) || 0)) {
+  } else if (m.from !== state.me && m.kind !== 'system' && m.time > (store.get(readKey(other)) || 0)) {
     state.unread[other] = (state.unread[other] || 0) + 1;
   }
+  if (m.group && !fromHistory) renderGroups();
 }
 
 function lastMsg(id) { const c = state.chats[id]; return c && c[c.length - 1]; }
@@ -249,6 +257,7 @@ function renderPlayers() {
 
 function updateHeader() {
   if (!state.current) return;
+  if (state.current.startsWith('g:')) return updateGroupHeader();
   const p = state.players.find(x => x.id === state.current);
   const on = !!p?.online;
   $('chat-status').textContent = on ? '● מחובר' : '● לא מחובר';
@@ -267,10 +276,10 @@ function openChat(id) {
   $('chat-with').textContent = p.name;
   $('chat-with-2').textContent = p.name;
   $('chat-me').textContent = state.myName;
-  $('chat-empty').classList.add('hidden');
-  $('chat-box').classList.remove('hidden');
+  showChatMode('dm');
   renderMessages();
   renderPlayers();
+  renderGroups();
   $('msg-input').focus();
 }
 
@@ -283,10 +292,17 @@ function fmtTime(t) {
 function renderMessages() {
   const box = $('messages');
   box.innerHTML = '';
+  const inGroup = state.current?.startsWith('g:');
   (state.chats[state.current] || []).forEach(m => {
     const d = document.createElement('div');
-    d.className = 'msg' + (m.kind === 'call' ? ' call-log' : m.from === state.me ? ' mine' : '');
-    d.textContent = (m.kind === 'call' ? '📞 ' : '') + m.text;
+    d.className = 'msg' + (m.kind === 'system' ? ' system' : m.kind === 'call' ? ' call-log' : m.from === state.me ? ' mine' : '');
+    // בקבוצה: שם השולח מעל ההודעה (השם שלו במשחק)
+    if (inGroup && m.kind === 'text' && m.from !== state.me) {
+      const f = document.createElement('div');
+      f.className = 'from'; f.textContent = m.fromName || '';
+      d.append(f);
+    }
+    d.append((m.kind === 'call' ? '📞 ' : '') + m.text);
     const t = document.createElement('div');
     t.className = 'time';
     t.textContent = fmtTime(m.time);
@@ -301,7 +317,8 @@ $('msg-form').onsubmit = async e => {
   const text = $('msg-input').value.trim();
   if (!text || !state.current) return;
   $('msg-input').value = '';
-  try { await api('message', { to: state.current, text }); }
+  const target = state.current.startsWith('g:') ? { group: state.current.slice(2) } : { to: state.current };
+  try { await api('message', { ...target, text }); }
   catch (err) { $('msg-input').value = text; }
 };
 
@@ -318,6 +335,7 @@ $('confirm-yes').onclick = async () => {
 
 $('btn-change').onclick = () => {
   if (call) endCall();
+  if (gcall) leaveGroupVoice();
   if (state.es) state.es.close();
   state.es = null;
   store.del('lastGame');
@@ -375,6 +393,7 @@ async function flushIce() {
 $('btn-call').onclick = async () => {
   const p = state.players.find(x => x.id === state.current);
   if (!p || !p.online || call) return;
+  if (gcall) { alertBox('קודם צא מהשיחה הקולית של הקבוצה'); return; }
   call = { peer: p.id, name: p.name, caller: true, ice: [] };
   showCall('מבקש גישה למיקרופון...');
   try {
@@ -392,8 +411,9 @@ $('btn-call').onclick = async () => {
 };
 
 async function onSignal(s) {
+  if (s.type.startsWith('g-')) return onGroupSignal(s);
   if (s.type === 'offer') {
-    if (call) { api('signal', { to: s.from, type: 'busy' }).catch(() => {}); return; }
+    if (call || gcall) { api('signal', { to: s.from, type: 'busy' }).catch(() => {}); return; }
     call = { peer: s.from, name: s.fromName, caller: false, offer: s.data, ice: [] };
     showCall('מתקשר אליך...', { ringing: true, incoming: true });
     return;
@@ -488,3 +508,250 @@ window.addEventListener('beforeunload', () => {
     await join(s.game, s.name);
   }
 })();
+
+// ================= קבוצות וחדרים =================
+const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const curGroup = () => state.current?.startsWith('g:') ? state.groups.find(g => g.id === state.current.slice(2)) : null;
+
+function alertBox(text) {
+  $('confirm-text').textContent = text;
+  $('confirm-no').textContent = 'סגור';
+  $('confirm-yes').classList.add('hidden');
+  $('confirm').classList.remove('hidden');
+}
+// מחזירים את חלון האישור למצב הרגיל כשסוגרים אותו
+$('confirm-no').addEventListener('click', () => { $('confirm-no').textContent = 'ביטול'; $('confirm-yes').classList.remove('hidden'); });
+
+function showChatMode(mode) {
+  $('chat-empty').classList.add('hidden');
+  $('chat-box').classList.remove('hidden');
+  $('dm-header').classList.toggle('hidden', mode !== 'dm');
+  $('group-header').classList.toggle('hidden', mode !== 'group');
+  if (mode === 'dm') { $('voice-bar').classList.add('hidden'); $('join-room').classList.add('hidden'); $('msg-form').classList.remove('hidden'); }
+}
+function closeChat() {
+  state.current = null;
+  $('chat-box').classList.add('hidden');
+  $('chat-empty').classList.remove('hidden');
+  renderPlayers(); renderGroups();
+}
+
+function renderGroups() {
+  const ul = $('groups');
+  ul.innerHTML = '';
+  const last = g => lastMsg('g:' + g.id)?.time || 0;
+  // שלי קודם, ואחר כך חדרים פתוחים שעוד לא הצטרפתי אליהם
+  const list = [...state.groups].sort((a, b) => (b.member - a.member) || (last(b) - last(a)));
+  $('no-groups').classList.toggle('hidden', list.length > 0);
+  for (const g of list) {
+    const li = document.createElement('li');
+    if (state.current === 'g:' + g.id) li.classList.add('selected');
+    const online = g.members.filter(m => m.online).length;
+    const lm = lastMsg('g:' + g.id);
+    const preview = !g.member ? 'חדר פתוח · לחץ כדי להצטרף' :
+      lm ? (lm.kind === 'system' ? lm.text : (lm.from === state.me ? 'אתה' : lm.fromName) + ': ' + lm.text) : `${g.members.length} חברים`;
+    li.innerHTML = `<span><span class="gicon ${g.open ? 'open' : ''}">${g.open ? '#' : '👥'}</span>${esc(g.name)}
+      <span class="preview">${esc(preview)}</span></span>
+      <span>${g.voice.length ? `<span class="live">🔊 ${g.voice.length}</span> ` : ''}${state.unread['g:' + g.id] ? `<span class="badge">${state.unread['g:' + g.id]}</span>` : (g.member ? `<span class="muted small">${online}/${g.members.length}</span>` : '')}</span>`;
+    li.onclick = () => openGroup(g.id);
+    ul.append(li);
+  }
+}
+
+function openGroup(gid) {
+  state.current = 'g:' + gid;
+  state.unread[state.current] = 0;
+  const lm = lastMsg(state.current);
+  if (lm) store.set(readKey(state.current), lm.time);
+  showChatMode('group');
+  renderMessages();
+  renderGroups(); renderPlayers();
+  updateGroupHeader();
+}
+
+function updateGroupHeader() {
+  const g = curGroup();
+  if (!g) return closeChat();
+  $('group-name').textContent = g.name;
+  $('group-type').textContent = g.open ? 'חדר פתוח' : 'קבוצה פרטית';
+  $('group-type').className = 'tag' + (g.open ? ' open' : '');
+  const names = g.members.map(m => (m.id === state.me ? 'אתה' : m.name) + (m.online ? ' ●' : ''));
+  $('group-members').textContent = `${g.members.length} חברים: ${names.join(', ')}`;
+  const inVoice = gcall && gcall.gid === g.id;
+  ['btn-gvoice', 'btn-gadd', 'btn-gleave'].forEach(id => $(id).classList.toggle('hidden', !g.member));
+  $('btn-gvoice').classList.toggle('hidden', !g.member || inVoice);
+  $('btn-gvoice').textContent = g.voice.length ? `🎧 הצטרף לשיחה קולית (${g.voice.length})` : '🎧 התחל שיחה קולית';
+  $('join-room').classList.toggle('hidden', g.member);
+  $('msg-form').classList.toggle('hidden', !g.member);
+  $('messages').classList.toggle('hidden', !g.member);
+  // פס השיחה הקולית: מי מדבר עכשיו
+  const voiceNames = g.voice.map(id => id === state.me ? 'אתה' : (g.members.find(m => m.id === id)?.name || '')).filter(Boolean);
+  $('voice-bar').classList.toggle('hidden', !g.voice.length || !g.member);
+  $('voice-names').textContent = voiceNames.join(', ');
+  $('btn-gmute').classList.toggle('hidden', !inVoice);
+  $('btn-gvoice-leave').classList.toggle('hidden', !inVoice);
+}
+
+// ----- חלון יצירה / הוספה -----
+let gmodalMode = 'create';
+function peoplePicker(exclude = []) {
+  const list = state.players.filter(p => !exclude.includes(p.id)).sort((a, b) => b.online - a.online);
+  $('gm-people').innerHTML = list.length ? list.map(p =>
+    `<label><input type="checkbox" value="${esc(p.id)}"> <span class="dot ${p.online ? '' : 'off'}"></span>${esc(p.name)}</label>`).join('') :
+    '<p class="muted small">אין עדיין שחקנים להוסיף. כשמישהו ייכנס למשחק הזה הוא יופיע כאן.</p>';
+}
+$('btn-new-group').onclick = () => {
+  gmodalMode = 'create';
+  $('gm-title').textContent = 'קבוצה או חדר חדש';
+  $('gm-create').classList.remove('hidden');
+  $('gm-name').value = '';
+  $('gm-ok').textContent = 'צור';
+  $('gm-pick-title').textContent = 'אפשר כבר להוסיף אנשים (לא חובה):';
+  $('gm-error').textContent = '';
+  peoplePicker();
+  $('gmodal').classList.remove('hidden');
+  $('gm-name').focus();
+};
+$('btn-gadd').onclick = () => {
+  const g = curGroup(); if (!g) return;
+  gmodalMode = 'add';
+  $('gm-title').textContent = `הוסף אנשים ל${g.name}`;
+  $('gm-create').classList.add('hidden');
+  $('gm-ok').textContent = 'הוסף';
+  $('gm-pick-title').textContent = 'בחר אנשים:';
+  $('gm-error').textContent = '';
+  peoplePicker(g.members.map(m => m.id));
+  $('gmodal').classList.remove('hidden');
+};
+$('gm-cancel').onclick = () => $('gmodal').classList.add('hidden');
+$('gform').onsubmit = async e => {
+  e.preventDefault();
+  const members = [...$('gm-people').querySelectorAll('input:checked')].map(i => i.value);
+  try {
+    if (gmodalMode === 'create') {
+      const open = document.querySelector('input[name=gtype]:checked').value === 'open';
+      const r = await api('group/create', { name: $('gm-name').value, open, members });
+      $('gmodal').classList.add('hidden');
+      // הקבוצה תגיע עם עדכון 'groups' מהשרת
+      const wait = setInterval(() => { if (state.groups.find(g => g.id === r.group)) { clearInterval(wait); openGroup(r.group); } }, 100);
+      setTimeout(() => clearInterval(wait), 5000);
+      document.querySelector('input[name=gtype][value=private]').checked = true;
+    } else {
+      await api('group/add', { group: curGroup().id, members });
+      $('gmodal').classList.add('hidden');
+    }
+  } catch (err) { $('gm-error').textContent = err.message; }
+};
+$('btn-gjoin').onclick = async () => {
+  const g = curGroup(); if (!g) return;
+  try { await api('group/join', { group: g.id }); } catch (err) { alertBox(err.message); }
+};
+$('btn-gleave').onclick = () => {
+  const g = curGroup(); if (!g) return;
+  $('confirm-text').textContent = `לצאת מ${g.name}? ${g.members.length === 1 ? 'אתה האחרון בה, אז היא תימחק.' : 'תוכל לחזור רק אם מישהו יוסיף אותך' + (g.open ? ' או אם תצטרף לחדר שוב.' : '.')}`;
+  $('confirm-yes').textContent = 'צא';
+  $('confirm').classList.remove('hidden');
+  confirmAction = async () => { await api('group/leave', { group: g.id }).catch(err => alertBox(err.message)); };
+};
+// חלון האישור משמש גם למחיקת שיחה וגם ליציאה מקבוצה
+let confirmAction = null;
+$('confirm-yes').addEventListener('click', e => {
+  if (confirmAction) { e.stopImmediatePropagation(); $('confirm').classList.add('hidden'); const a = confirmAction; confirmAction = null; $('confirm-yes').textContent = 'מחק'; a(); }
+}, true);
+$('confirm-no').addEventListener('click', () => { confirmAction = null; $('confirm-yes').textContent = 'מחק'; });
+
+// ----- שיחה קולית קבוצתית: כל אחד מחובר ישירות לכל אחד (עד 8 אנשים) -----
+let gcall = null; // { gid, stream, peers: Map(userId -> { pc, ice:[], audio }) }
+
+function groupPeer(uid) {
+  const pc = new RTCPeerConnection({ iceServers: ICE });
+  const peer = { pc, ice: [], audio: document.createElement('audio') };
+  peer.audio.autoplay = true;
+  $('group-audio').append(peer.audio);
+  pc.onicecandidate = e => { if (e.candidate && gcall) api('signal', { to: uid, type: 'g-ice', data: { group: gcall.gid, c: e.candidate } }).catch(() => {}); };
+  pc.ontrack = e => { peer.audio.srcObject = e.streams[0]; };
+  pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') dropPeer(uid); };
+  gcall.stream.getTracks().forEach(t => pc.addTrack(t, gcall.stream));
+  gcall.peers.set(uid, peer);
+  return peer;
+}
+function dropPeer(uid) {
+  const p = gcall?.peers.get(uid);
+  if (!p) return;
+  p.pc.close(); p.audio.srcObject = null; p.audio.remove();
+  gcall.peers.delete(uid);
+}
+
+$('btn-gvoice').onclick = async () => {
+  const g = curGroup();
+  if (!g || gcall) return;
+  if (call) { alertBox('קודם סיים את השיחה הקולית הפרטית'); return; }
+  try {
+    const stream = await getMic();
+    gcall = { gid: g.id, stream, peers: new Map() };
+    const r = await api('group/voice', { group: g.id, join: true });
+    // מי שמצטרף מתקשר לכל מי שכבר בשיחה
+    for (const uid of r.peers) {
+      const p = groupPeer(uid);
+      const offer = await p.pc.createOffer();
+      await p.pc.setLocalDescription(offer);
+      api('signal', { to: uid, type: 'g-offer', data: { group: g.id, sdp: offer } }).catch(() => {});
+    }
+    updateGroupHeader();
+  } catch (e) {
+    if (gcall) leaveGroupVoice();
+    alertBox(e.name === 'NotAllowedError' ? 'לא אישרת גישה למיקרופון' : (e.message || 'שגיאה'));
+  }
+};
+
+async function onGroupSignal(s) {
+  if (!gcall || s.data?.group !== gcall.gid) return;
+  if (s.type === 'g-offer') {
+    dropPeer(s.from);
+    const p = groupPeer(s.from);
+    await p.pc.setRemoteDescription(s.data.sdp);
+    for (const c of p.ice) await p.pc.addIceCandidate(c).catch(() => {});
+    p.ice = [];
+    const answer = await p.pc.createAnswer();
+    await p.pc.setLocalDescription(answer);
+    api('signal', { to: s.from, type: 'g-answer', data: { group: gcall.gid, sdp: answer } }).catch(() => {});
+  } else if (s.type === 'g-answer') {
+    const p = gcall.peers.get(s.from); if (!p) return;
+    await p.pc.setRemoteDescription(s.data.sdp);
+    for (const c of p.ice) await p.pc.addIceCandidate(c).catch(() => {});
+    p.ice = [];
+  } else if (s.type === 'g-ice') {
+    const p = gcall.peers.get(s.from);
+    if (!p) return;
+    if (p.pc.remoteDescription) await p.pc.addIceCandidate(s.data.c).catch(() => {});
+    else p.ice.push(s.data.c);
+  }
+}
+
+// כשמישהו יוצא מהשיחה (או מתנתק), סוגרים את החיבור אליו
+function syncGroupVoice() {
+  if (!gcall) return;
+  const g = state.groups.find(x => x.id === gcall.gid);
+  if (!g || !g.member) return leaveGroupVoice(true);
+  for (const uid of [...gcall.peers.keys()]) if (!g.voice.includes(uid)) dropPeer(uid);
+}
+
+function leaveGroupVoice(silent) {
+  if (!gcall) return;
+  const c = gcall;
+  for (const uid of [...c.peers.keys()]) dropPeer(uid);
+  c.stream.getTracks().forEach(t => t.stop());
+  gcall = null;
+  if (!silent) api('group/voice', { group: c.gid, join: false }).catch(() => {});
+  $('btn-gmute').textContent = 'השתק';
+  $('btn-gmute').classList.remove('muted-on');
+  updateHeader();
+}
+$('btn-gvoice-leave').onclick = () => leaveGroupVoice();
+$('btn-gmute').onclick = () => {
+  if (!gcall) return;
+  const t = gcall.stream.getAudioTracks()[0];
+  t.enabled = !t.enabled;
+  $('btn-gmute').textContent = t.enabled ? 'השתק' : 'בטל השתקה';
+  $('btn-gmute').classList.toggle('muted-on', !t.enabled);
+};
