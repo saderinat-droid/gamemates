@@ -193,3 +193,22 @@ h1 { font-size: 56px; margin: 0; letter-spacing: 1px; }
 .rb.leave { background: #dc2626; color: #fff; }
 .rb.mute { background: #e5e5e5; }
 .rb.mute.on { background: #fde68a; }
+
+/* טלפון: רשימה על כל המסך, ושיחה על כל המסך עם כפתור חזרה */
+.back-list { display: none; margin-bottom: 4px; }
+@media (max-width: 700px) {
+  .lobby { display: block; height: auto; min-height: 100vh; }
+  .sidebar { width: 100%; max-height: none; min-height: 100vh; border: 0; padding: 16px; }
+  .lobby:not(.chatting) .chat { display: none; }
+  .lobby.chatting .sidebar { display: none; }
+  .lobby.chatting .chat { height: 100vh; height: 100dvh; }
+  #chat-box { height: 100%; }
+  .back-list { display: inline-block; }
+  .chat-header { padding: 12px 14px; }
+  .chat-header .row { width: 100%; gap: 6px; }
+  .chat-header .row .btn { flex: 1 1 auto; padding: 10px 8px; font-size: 14px; }
+  .messages { padding: 14px; }
+  .msg-form { padding: 10px 14px; }
+  .msg-form .btn { padding: 10px 18px; }
+  .gring { top: 8px; }
+}

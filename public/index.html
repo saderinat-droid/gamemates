@@ -64,7 +64,7 @@
 
 <!-- מסך 4: שחקנים וצ'אט -->
 <section id="screen-lobby" class="screen">
-  <div class="lobby">
+  <div class="lobby" id="lobby">
     <aside class="sidebar">
       <div class="me">
         <div class="game-title" id="lobby-game"></div>
@@ -96,6 +96,7 @@
       <div id="chat-box" class="hidden">
         <div class="chat-header" id="dm-header">
           <div>
+            <button class="link back-list">→ חזרה לרשימה</button>
             <div>שיחה עם <b id="chat-with"></b> <span class="status" id="chat-status"></span></div>
             <div class="muted small">השם שלו באתר: <b id="chat-with-2"></b> · שלך: <b id="chat-me"></b></div>
           </div>
@@ -108,6 +109,7 @@
         </div>
         <div class="chat-header hidden" id="group-header">
           <div>
+            <button class="link back-list">→ חזרה לרשימה</button>
             <div><b id="group-name"></b> <span class="tag" id="group-type"></span></div>
             <div class="muted small" id="group-members"></div>
           </div>

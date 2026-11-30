@@ -601,6 +601,7 @@ function alertBox(text) {
 $('confirm-no').addEventListener('click', () => { $('confirm-no').textContent = 'ביטול'; $('confirm-yes').classList.remove('hidden'); });
 
 function showChatMode(mode) {
+  $('lobby').classList.add('chatting');   // בטלפון: השיחה על כל המסך
   $('chat-empty').classList.add('hidden');
   $('chat-box').classList.remove('hidden');
   $('dm-header').classList.toggle('hidden', mode !== 'dm');
@@ -611,6 +612,7 @@ function showChatMode(mode) {
 }
 function closeChat() {
   state.current = null;
+  $('lobby').classList.remove('chatting');
   $('chat-box').classList.add('hidden');
   $('chat-empty').classList.remove('hidden');
   renderPlayers(); renderGroups();
@@ -1060,3 +1062,6 @@ function renderRooms() {
     ul.append(li);
   }
 }
+
+// בטלפון: חזרה מהשיחה לרשימה
+document.querySelectorAll('.back-list').forEach(b => b.onclick = () => closeChat());
